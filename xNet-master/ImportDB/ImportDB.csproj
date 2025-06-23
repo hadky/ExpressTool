@@ -1,0 +1,147 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{E8F1433D-B3CC-4374-8D46-9B3CFAB80B7D}</ProjectGuid>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>ImportDB</RootNamespace>
+    <AssemblyName>ImportDB</AssemblyName>
+    <TargetFrameworkVersion>v4.0</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="NewLife.Core">
+      <HintPath>.\NewLife.Core.dll</HintPath>
+    </Reference>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Xml.Linq" />
+    <Reference Include="System.Data.DataSetExtensions" />
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.Data" />
+    <Reference Include="System.Deployment" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Xml" />
+    <Reference Include="XCode">
+      <HintPath>.\XCode.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Enitys\AsoClass.Biz.cs" />
+    <Compile Include="Enitys\AsoClass.cs" />
+    <Compile Include="Enitys\AsoOrder.Biz.cs" />
+    <Compile Include="Enitys\AsoOrder.cs" />
+    <Compile Include="Enitys\badSql.Biz.cs" />
+    <Compile Include="Enitys\badSql.cs" />
+    <Compile Include="Enitys\baseArea.Biz.cs" />
+    <Compile Include="Enitys\baseArea.cs" />
+    <Compile Include="Enitys\baseClass.Biz.cs" />
+    <Compile Include="Enitys\baseClass.cs" />
+    <Compile Include="Enitys\baseDevClass.Biz.cs" />
+    <Compile Include="Enitys\baseDevClass.cs" />
+    <Compile Include="Enitys\baseItem.Biz.cs" />
+    <Compile Include="Enitys\baseItem.cs" />
+    <Compile Include="Enitys\CardManage.Biz.cs" />
+    <Compile Include="Enitys\CardManage.cs" />
+    <Compile Include="Enitys\CardNum.Biz.cs" />
+    <Compile Include="Enitys\CardNum.cs" />
+    <Compile Include="Enitys\cms_feedback.Biz.cs" />
+    <Compile Include="Enitys\cms_feedback.cs" />
+    <Compile Include="Enitys\cms_news.Biz.cs" />
+    <Compile Include="Enitys\cms_news.cs" />
+    <Compile Include="Enitys\infoAlOrder.Biz.cs" />
+    <Compile Include="Enitys\infoAlOrder.cs" />
+    <Compile Include="Enitys\infoBlackPhone.Biz.cs" />
+    <Compile Include="Enitys\infoBlackPhone.cs" />
+    <Compile Include="Enitys\infoDevOut.Biz.cs" />
+    <Compile Include="Enitys\infoDevOut.cs" />
+    <Compile Include="Enitys\infoLink.Biz.cs" />
+    <Compile Include="Enitys\infoLink.cs" />
+    <Compile Include="Enitys\infoMsg.Biz.cs" />
+    <Compile Include="Enitys\infoMsg.cs" />
+    <Compile Include="Enitys\infoNotion.Biz.cs" />
+    <Compile Include="Enitys\infoNotion.cs" />
+    <Compile Include="Enitys\infoPhoneArea.Biz.cs" />
+    <Compile Include="Enitys\infoPhoneArea.cs" />
+    <Compile Include="Enitys\infoRechange.Biz.cs" />
+    <Compile Include="Enitys\infoRechange.cs" />
+    <Compile Include="Enitys\infoZfbHistory.Biz.cs" />
+    <Compile Include="Enitys\infoZfbHistory.cs" />
+    <Compile Include="Enitys\mcsDevSQSend.Biz.cs" />
+    <Compile Include="Enitys\mcsDevSQSend.cs" />
+    <Compile Include="Enitys\mcsDevUser.Biz.cs" />
+    <Compile Include="Enitys\mcsDevUser.cs" />
+    <Compile Include="Enitys\mcsHistory.Biz.cs" />
+    <Compile Include="Enitys\mcsHistory.cs" />
+    <Compile Include="Enitys\mcsPhoneAble.Biz.cs" />
+    <Compile Include="Enitys\mcsPhoneAble.cs" />
+    <Compile Include="Enitys\mcsUser.Biz.cs" />
+    <Compile Include="Enitys\mcsUser.cs" />
+    <Compile Include="Enitys\mcsUserB.Biz.cs" />
+    <Compile Include="Enitys\mcsUserB.cs" />
+    <Compile Include="Enitys\mcsUserBTmp.Biz.cs" />
+    <Compile Include="Enitys\mcsUserBTmp.cs" />
+    <Compile Include="Enitys\mcsUserItem.Biz.cs" />
+    <Compile Include="Enitys\mcsUserItem.cs" />
+    <Compile Include="Enitys\System.Biz.cs" />
+    <Compile Include="Enitys\System.cs" />
+    <Compile Include="Enitys\sys_digitalDictionary.Biz.cs" />
+    <Compile Include="Enitys\sys_digitalDictionary.cs" />
+    <Compile Include="Enitys\WebStation.Biz.cs" />
+    <Compile Include="Enitys\WebStation.cs" />
+    <Compile Include="Enitys\z_ActiveItem.Biz.cs" />
+    <Compile Include="Enitys\z_ActiveItem.cs" />
+    <Compile Include="Form1.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Form1.Designer.cs">
+      <DependentUpon>Form1.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Program.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <EmbeddedResource Include="Form1.resx">
+      <DependentUpon>Form1.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Properties\Resources.resx">
+      <Generator>ResXFileCodeGenerator</Generator>
+      <LastGenOutput>Resources.Designer.cs</LastGenOutput>
+      <SubType>Designer</SubType>
+    </EmbeddedResource>
+    <Compile Include="Properties\Resources.Designer.cs">
+      <AutoGen>True</AutoGen>
+      <DependentUpon>Resources.resx</DependentUpon>
+    </Compile>
+    <None Include="Properties\Settings.settings">
+      <Generator>SettingsSingleFileGenerator</Generator>
+      <LastGenOutput>Settings.Designer.cs</LastGenOutput>
+    </None>
+    <Compile Include="Properties\Settings.Designer.cs">
+      <AutoGen>True</AutoGen>
+      <DependentUpon>Settings.settings</DependentUpon>
+      <DesignTimeSharedInput>True</DesignTimeSharedInput>
+    </Compile>
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

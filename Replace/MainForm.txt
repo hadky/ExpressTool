@@ -1,0 +1,1188 @@
+﻿using ExpressTools;
+using ExpressTools.Properties;
+using FSLib.App.SimpleUpdater;
+using FSLib.App.SimpleUpdater.Defination;
+using OfficeOpenXml;
+using OfficeOpenXml.Style;
+using Register;
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using TyLib;
+using xNet.Extensions;
+using xNet.Helper;
+
+// ReSharper disable All
+namespace Replace
+{
+    public partial class MainForm : Form
+    {
+        private const string DefaultExcelFileName = "运费设置.xlsx";
+        private readonly KdTool kdTool = new KdTool();
+        private readonly List<Dictionary<string, string>> Listdatas = new List<Dictionary<string, string>>();
+        private readonly List<ExpressInfo> LstKD = new List<ExpressInfo>();
+        private RegInfo reginfo;
+
+        public MainForm()
+        {
+            InitializeComponent();
+        }
+
+        private void btAddcatalog_Click(object sender, EventArgs e)
+        {
+            var dialog = new FolderBrowserDialog();
+            if (dialog.ShowDialog() == DialogResult.OK)
+            {
+                var filenames = new List<string>();
+                var file = new TyFile();
+                var catalog = new DirectoryInfo(dialog.SelectedPath);
+                file.FileRetrieval(catalog, ".csv:.csv", null, ref filenames);
+                foreach (var filename in filenames)
+                {
+                    var allLins = FileUtil.ReadLines(filename);
+                    if (allLins.Count < 1) continue;
+                    allLins.RemoveAt(0);
+                    foreach (var line in allLins)
+                    {
+                        var txt = line.XSplit(",");
+                        if (LstKD.All(s => s.快递单号 != txt[txt.Length - 2])) //不存在时加
+                            LstKD.Add(new ExpressInfo { 快递单号 = txt[txt.Length - 2], 内部重量 = txt[txt.Length - 1] });
+                        else //存在时更新
+                            LstKD.Where(sss => sss.快递单号 == txt[txt.Length - 2]).ForEach(x =>
+                            {
+                                x.内部重量 = txt[txt.Length - 1];
+                            });
+                    }
+                }
+
+                //EpplusHelper.EpplusHelper.CreatExcelByClass(dialog.SelectedPath + "\\所有重量.xlsx", LstKD);
+                richTextBox1.AppendText("重量读取完成" + LstKD.Count(s => s.内部重量.ToDecimal() > 0) + "\r\n");
+            }
+        }
+
+
+        private void Button2_Click(object sender, EventArgs e)
+        {
+            var dialog = new FolderBrowserDialog();
+            if (dialog.ShowDialog() == DialogResult.OK)
+            {
+                var filenames = new List<string>();
+                var file = new TyFile();
+                var catalog = new DirectoryInfo(dialog.SelectedPath);
+                file.FileRetrieval(catalog, ".xls", null, ref filenames);
+
+                foreach (var filename in filenames)
+                {
+                    var fileInfo = new FileInfo(filename);
+                    if (fileInfo.Extension != ".xls") continue;
+                    using (var stream = new FileStream(filename, FileMode.Open, FileAccess.Read))
+                    {
+                        var workbook = new ExcelPackage();
+                        workbook.Load(stream);
+                        // 构造新文件路径
+                        string newFilePath = Path.Combine(fileInfo.DirectoryName, fileInfo.Name + "x");
+                        using (var saveStream = new FileStream(newFilePath, FileMode.Create))
+                        {
+                            workbook.SaveAs(saveStream);
+                        }
+                    }
+
+                    // 删除旧.xls 文件
+                    FileUtil.TryDelete(filename);
+                }
+
+                file.FileRetrieval(catalog, ".xlsx", null, ref filenames);
+                foreach (var filename in filenames)
+                {
+                    var inputFile = new FileInfo(filename);
+                    if (inputFile.Extension != ".xlsx") continue;
+
+                    using (var workbook = new ExcelPackage(inputFile))
+                    {
+                        var worksheet = workbook.Workbook.Worksheets[0]; //假设处理第一个工作表
+                        if (worksheet == null)
+                        {
+                            continue;
+                        }
+
+                        int startRow = worksheet.Dimension.Start.Row;
+                        int endRow = worksheet.Dimension.End.Row;
+                        for (int rowNumber = startRow + 1; rowNumber <= endRow; rowNumber++)
+                        {
+                            var cells = worksheet.Cells[rowNumber, 1, rowNumber, worksheet.Dimension.Columns]
+                                .Select(c => c.Value).ToList();
+                            // 在这里进行行数据处理，如之前类似的单元格数据获取和业务逻辑处理
+                            // 例如：
+                            var 网点名称 = "";
+                            var 单号状态 = "";
+                            var 收件地址 = "";
+                            var 收件市 = "";
+                            var 电子面单号 = "";
+
+                            if (cells.Count == 13)
+                            {
+                                网点名称 = cells[11]?.ToString()?.Trim() ?? "";
+                                单号状态 = "有效";
+                                收件地址 = cells[8]?.ToString() ?? "";
+                                电子面单号 = cells.Last()?.ToString()?.Trim() ?? "";
+                            }
+                            else
+                            {
+                                网点名称 = cells[7]?.ToString() ?? "";
+                                if (cells[9]?.ToString()?.Contains("有效") == true &&
+                                    cells[9]?.ToString()?.Contains("无") != true)
+                                    单号状态 = "有效";
+                                else
+                                    单号状态 = "无效";
+
+                                收件地址 = cells[8]?.ToString() ?? "";
+                                电子面单号 = cells[1]?.ToString()?.Trim() ?? "";
+                            }
+
+                            var b = LstKD.Any(s => s.快递单号 == 电子面单号);
+                            if (b)
+                                LstKD.Where(sss => sss.快递单号 == 电子面单号).ForEach(x =>
+                                {
+                                    x.网点名称 = 网点名称;
+                                    x.收件省 = 收件地址;
+                                    x.市 = 收件市;
+                                    x.单号状态 = 单号状态;
+                                    // 假设 kdTool.Calac 接受 decimal 类型，这里进行 double 到 decimal 的转换
+                                    double internalWeightDouble =
+                                        double.TryParse(x.内部重量, out double result) ? result : 0;
+                                    x.预算费用 = kdTool.Calac(网点名称, 收件地址, 收件市, Convert.ToDecimal(internalWeightDouble));
+                                });
+                            else
+                                LstKD.Add(new ExpressInfo
+                                {
+                                    快递单号 = 电子面单号,
+                                    内部重量 = "0",
+                                    网点名称 = 网点名称,
+                                    收件省 = 收件地址,
+                                    单号状态 = 单号状态
+                                });
+                        }
+                    }
+
+                    // break;
+                }
+
+                richTextBox1.AppendText("电子面单号读取完成" + LstKD.Count(s => !s.网点名称.IsNullOrEmpty()) + "\r\n");
+            }
+        }
+
+
+        private void MainForm_Load(object sender, EventArgs e)
+        {
+            // 设置最小和最大尺寸相同，间接禁止调整大小
+            this.MinimumSize = this.Size;
+            this.MaximumSize = this.Size;
+
+            //Updater.CheckUpdateSimple("http://soft.gzmiyue.cn/ExpressTools/{0}", "update.xml");
+            update();
+            ExcelPackage.License.SetNonCommercialPersonal("My Name"); //授权个人
+            LoadDataFromExcel(DefaultExcelFileName); //加载快递资费
+            comboBoxProvince.DataSource = new BindingSource(CityDict.ProvinceCityDict.Keys, null);
+            InitializeComboBoxes();
+
+            kdTool.Initialize(); // 构建缓存和索引 
+            int guangdongIndex = comboBoxProvince.FindStringExact("广东");
+            if (guangdongIndex != -1)
+            {
+                comboBoxProvince.SelectedIndex = guangdongIndex;
+                // 触发省份SelectedIndexChanged事件来加载城市（假设之前事件处理中有加载城市逻辑）
+                comboBoxProvince_SelectedIndexChanged(comboBoxProvince, EventArgs.Empty);
+                // 再找到“深圳市”并选中（假设城市数据已加载到comboBoxCity）
+                int shenzhenIndex = comboBoxCity.FindStringExact("深圳市");
+                if (shenzhenIndex != -1)
+                {
+                    comboBoxCity.SelectedIndex = shenzhenIndex;
+                }
+            }
+        }
+
+        private void update()
+        {
+            var updater = Updater.CreateUpdaterInstance(
+                new UpdateServerInfo[]
+                {
+                    new UpdateServerInfo("http://soft.gzmiyue.cn/ExpressTools/{0}", "update.xml"),
+                    new UpdateServerInfo("http://soft.gzmiyue.cn:2010/ExpressTools/{0}", "update.xml"),
+                    new UpdateServerInfo("http://soft2.gzmiyue.cn:2010/ExpressTools/{0}", "update.xml")
+                });
+            updater.Error += (s, ex) =>
+            {
+                toolStripStatusLabel1.Text = ("更新发生了错误：" + updater.Context.Exception.Message);
+            };
+            updater.UpdatesFound += (s, ex) =>
+            {
+                this.Invoke((MethodInvoker)(() =>
+                {
+                    toolStripStatusLabel1.Text = ("发现了新版本：" + updater.Context.UpdateInfo.AppVersion);
+                }));
+
+                //确认更新？
+                updater.StartExternalUpdater();
+            };
+
+
+
+            updater.NoUpdatesFound += (s, ex) =>
+            {
+                this.Invoke((MethodInvoker)(() =>
+                {
+                    toolStripStatusLabel1.Text = ($"已经是最新版本了！\t当前版本:{updater.Context.UpdateInfo.AppVersion} ");
+                }));
+            };
+            updater.MinmumVersionRequired += (s, ex) =>
+            {
+                this.Invoke((MethodInvoker)(() => { toolStripStatusLabel1.Text = "当前版本过低无法使用自动更新！"; }));
+            };
+            updater.BeginCheckUpdateInProcess();
+            updater.EnsureNoUpdate();//打开强制更新才给用
+
+            //后台保持校验
+            new Thread(() =>
+                {
+                    while (true)
+                    {
+                        Thread.Sleep(1000 * 2);
+                        Register.Validate.Check(false, out reginfo); //授权信息更新
+                        this.Invoke((MethodInvoker)(() =>
+                        {
+                            if (reginfo != null)
+                                this.Text = $"觅悦快递对账助手  {reginfo.RegBase.OrganizationName}专用";
+                        }));
+
+                        //updater.Context.EnableEmbedDialog = false;
+                        Thread.Sleep(1000 * 120);
+                     //   updater.BeginCheckUpdateInProcess();
+                    }
+                })
+            { IsBackground = true }.Start();
+        }
+
+        private void InitializeComboBoxes()
+        {
+            if (comboBox1.Items.Count > 0)
+            {
+                comboBox1.SelectedIndex = 0;
+            }
+
+            if (comboBoxProvince.Items.Count > 0)
+            {
+                comboBoxProvince.SelectedIndex = 0;
+            }
+        }
+
+        private void LoadDataFromExcel(string inputFileFullPath)
+        {
+            try
+            {
+                FileInfo fileInfo = new FileInfo(inputFileFullPath);
+                using (ExcelPackage package = new ExcelPackage(fileInfo))
+                {
+                    foreach (ExcelWorksheet worksheet in package.Workbook.Worksheets)
+                    {
+                        ProcessrRule(worksheet, worksheet.Name);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"加载运费设置文件时出现错误: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        /// <summary>
+        /// 加载资费设置
+        /// </summary>
+        /// <param name="worksheet"></param>
+        /// <param name="sheetName"></param>
+        private void ProcessrRule(ExcelWorksheet worksheet, string sheetName)
+        {
+            // 获取标题行之后的所有行（假设第一行为标题行）
+            for (int row = 2; row <= worksheet.Dimension.Rows; row++) //一行一行添加资费
+            {
+                var cells = new List<object>();
+                for (int col = 1; col <= worksheet.Dimension.Columns; col++)
+                {
+                    cells.Add(worksheet.Cells[row, col].Value);
+                }
+
+                if (cells.Count < 5)
+                {
+                    continue;
+                }
+
+                var sheetNameParts = sheetName.Split('-');
+
+                string expressNote = sheetName.Split('-')[0].Trim(); //快递网点名
+                string companyName = string.Empty; //备注名
+                if (sheetNameParts.Length >= 2)
+                {
+                    companyName = sheetName.Split('-')[1].Trim();
+                }
+                else
+                {
+                    companyName = sheetName.Split('-')[0].Trim();
+                }
+
+
+                foreach (var sf in cells[1].ToString().XSplit())
+                {
+                    var kdfree = new Express
+                    {
+                        快递公司名称 = expressNote,
+                        快递备注名 = companyName,
+                        区域分组 = cells[0]?.ToString().Trim() ?? "",
+                        省份 = sf.XReplace("省", "市"),
+                        市 = cells[2]?.ToString().Trim().XReplace("市") ?? "",
+                        特殊重量 = cells[3]?.ToString().Trim().ToDecimal(0) ?? 0,
+                        特殊重量费用 = cells[4]?.ToString().Trim().ToDecimal(0) ?? 0
+                    };
+                    ProcessIntervalCharges(cells, kdfree);
+                    kdTool.KdFreeSet.Add(kdfree);
+                }
+
+
+                // 如果需要将 companyName 添加到 comboBox1.Items 中（根据之前代码逻辑推测）
+                if (!comboBox1.Items.Contains(companyName))
+                {
+                    comboBox1.Items.Add(companyName);
+                }
+            }
+        }
+
+        private void ProcessIntervalCharges(List<object> cells, Express kdfree)
+        {
+            //第6行开始
+            for (int cellIndex = 5; cellIndex < cells.Count; cellIndex += 5)
+            {
+                Console.WriteLine(cellIndex);
+                if (cellIndex + 4 >= cells.Count)
+                {
+                    break;
+                }
+
+                var weightRange = cells[cellIndex]?.ToString().Trim().ToDecimal(0) ?? 0;
+                if (weightRange == 0)
+                {
+                    weightRange = 999;
+                }
+
+                int row1 = cellIndex + 1; //首重重量
+                int row2 = cellIndex + 2; //首重重量
+                int row3 = cellIndex + 3; //续重重量
+                int row4 = cellIndex + 4; //续重费用
+                var 首重重量 = 0.00m;
+                var 续重重量 = cells[row3]?.ToString().Trim().ToDecimal(0) ?? 0;
+                var 续重费用 = cells[row4]?.ToString().Trim().ToDecimal(0) ?? 0;
+                if (cells[row1] == null || 续重重量 == 0 || 续重费用 == 0)
+                {
+                    首重重量 = weightRange;
+                }
+                else
+                {
+                    首重重量 = cells[row1]?.ToString().Trim().ToDecimal(0) ?? 0;
+                }
+
+                var 首重费用 = cells[row2]?.ToString().Trim().ToDecimal(0) ?? 0;
+
+
+                var intervalCharge = new 区间费用
+                {
+                    重量区间 = weightRange,
+                    首重重量 = 首重重量,
+                    首重费用 = 首重费用,
+                    续重重量 = 续重重量,
+                    续重费用 = 续重费用
+                };
+                kdfree.区间费用.Add(intervalCharge);
+
+                if (weightRange == 999)
+                {
+                    break;
+                }
+            }
+        }
+
+        private void Label1_Click(object sender, EventArgs e)
+        {
+        }
+
+        private void Button1_Click_1(object sender, EventArgs e)
+        {
+            if (!textBox1.Text.IsNullOrEmpty() && LstKD.Count > 0)
+            {
+                var Kdinfo = LstKD.FirstOrDefault(sss => sss.快递单号 == textBox1.Text); //判断电子面单号是否是自己的
+
+
+                if (Kdinfo != null)
+                {
+                    textBox2.Text = "内部重量:" + Kdinfo.内部重量 + "\r\n网点名称:" + Kdinfo.网点名称 + "\r\n收件地址:" + Kdinfo.收件省;
+                }
+                else
+                {
+                    textBox2.Text = "内部记录单号未找到";
+                }
+            }
+            else
+            {
+                textBox2.Text = "信息未初如化";
+            }
+        }
+
+        private void button4_Click_1(object sender, EventArgs e)
+        {
+            string result = "";
+            var (optimalExpress, optimalCost) =
+                kdTool.QueryOptimalFee(comboBoxProvince.Text, comboBoxCity.Text, ZL.Text.ToDecimal());
+            result = ($"最优资费的快递公司：{optimalExpress}\r\n") +
+                     ($"对应的费用：{optimalCost}\r\n-------------------------------------------------------\r\n\r\n");
+            foreach (var KDGS in comboBox1.Items)
+            {
+                var str = kdTool.GetRuleStr(
+                    kdTool.SelectRule(KDGS.ToString(), comboBoxProvince.Text, comboBoxCity.Text), ZL.Text.ToDecimal());
+
+                result += KDGS.ToString() + "到" + comboBoxProvince.Text + comboBoxCity.Text + ZL.Text.ToDecimal() +
+                          "公斤" + @"预计费用:" +
+                          kdTool.Calac(KDGS.ToString(), comboBoxProvince.Text, comboBoxCity.Text, ZL.Text.ToDecimal()) +
+                          "\r\n" + str + "\r\n-------------------------------------------------------\r\n";
+            }
+
+            richTextBox1.Text = result;
+        }
+
+
+        private void comboBoxProvince_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            string selectedProvince = comboBoxProvince.SelectedItem as string;
+            if (selectedProvince != null && CityDict.ProvinceCityDict.ContainsKey(selectedProvince))
+            {
+                // 根据选择的省份更新城市Combox
+                comboBoxCity.DataSource = new BindingSource(CityDict.ProvinceCityDict[selectedProvince], null);
+            }
+            else
+            {
+                comboBoxCity.DataSource = null;
+            }
+        }
+
+
+        #region 处理表格部份
+
+        private void button5_Click(object sender, EventArgs e)
+        {
+            var dialog = new FolderBrowserDialog();
+            // 读取上次保存的路径并设置为默认路径
+            dialog.SelectedPath = GetDefaultFolderPath();
+            // 弹出文件夹选择框
+            if (dialog.ShowDialog() == DialogResult.OK)
+            {
+                // 保存本次选择的路径，便于下次默认打开
+                SaveSelectedFolderPath(dialog.SelectedPath);
+
+                //ProcessExcelFiles(dialog.SelectedPath);
+                richLog.Text = "";
+                // 异步处理文件，防止界面假死
+                Task.Run(() =>
+                {
+                    ProcessExcelFiles(dialog.SelectedPath);
+                    this.Invoke((MethodInvoker)(() =>
+                    {
+                        // 状态栏提示
+
+                        toolStripStatusLabel1.Text = "账单核对完成";
+                        toolStripProgressBar1.Value = 0;
+                    }));
+                });
+            }
+        }
+
+
+        /// <summary>
+        ///     获取上次选择的文件夹路径
+        /// </summary>
+        private string GetDefaultFolderPath()
+        {
+            return !string.IsNullOrEmpty(Settings.Default.LastSelectedFolderPath)
+                ? Settings.Default.LastSelectedFolderPath
+                : string.Empty;
+        }
+
+        /// <summary>
+        ///     保存本次选择的文件夹路径
+        /// </summary>
+        private void SaveSelectedFolderPath(string path)
+        {
+            Settings.Default.LastSelectedFolderPath = path;
+            Settings.Default.Save();
+        }
+
+        /// <summary>
+        ///     处理指定文件夹下的所有 Excel 文件
+        /// </summary>
+        private void ProcessExcelFiles(string folderPath)
+        {
+            var file = new TyFile();
+            var catalog = new DirectoryInfo(folderPath);
+
+            // 1. 处理所有 .xls 文件（老格式），先转为 .xlsx
+            var xlsFilenames = RetrieveFiles(file, catalog, ".xls");
+            ConvertXlsToXlsx(xlsFilenames);
+            var totalFiles = xlsFilenames.Count;
+            // 2. 处理所有 .xlsx 文件
+            var xlsxFilenames = RetrieveFiles(file, catalog, ".xlsx");
+            int processedFiles = 0;
+            this.Invoke((MethodInvoker)(() =>
+            {
+                toolStripStatusLabel1.Text = "开始核对";
+                toolStripProgressBar1.Maximum = totalFiles;
+            }));
+
+
+            foreach (var filename in xlsxFilenames)
+            {
+                this.Invoke((MethodInvoker)(() =>
+                {
+                    toolStripStatusLabel1.Text = processedFiles + "/" + totalFiles + " 正处处理" + filename;
+                }));
+                var inputFile = new FileInfo(filename);
+                if (inputFile.Extension != ".xlsx") return;
+
+                try
+                {
+                    using (var package = new ExcelPackage(inputFile))
+                    {
+                        // 跳过空工作簿
+                        if (package.Workbook.Worksheets.Count == 0)
+                        {
+                            this.Invoke((MethodInvoker)(() =>
+                            {
+                                richLog.Text += $"跳过\t{filename}\t{package.Workbook.Worksheets}\t\r\n";
+                            }));
+                            return;
+                        }
+
+
+                        // 逐个处理每个工作表
+                        foreach (var sheet in package.Workbook.Worksheets)
+                        {
+                            this.Invoke((MethodInvoker)(() =>
+                            {
+                                richLog.Text += $"打开\t{filename}\t{sheet.Name}\r\n";
+                            }));
+                            var targetStrings = new List<string> { "拦截", "批货", "退改件", "追责", "退改", "退货" };
+                            bool containsTargetGroup = targetStrings.Any(target => sheet.Name.Contains(target));
+                            if (containsTargetGroup)
+                            {
+                                if (containsTargetGroup)
+                                {
+                                    this.Invoke(
+                                        (MethodInvoker)(() => { richLog.Text += $"跳过\t退货表价格计算\t{sheet.Name}\r\n"; }));
+                                    continue;
+                                }
+
+                                continue;
+                            }
+
+                            ProcessKdWorksheet(sheet);
+                        }
+
+                        // 保存修改后的 Excel 文件
+                        package.Save();
+                    }
+                }
+                catch (System.IO.InvalidDataException ex)
+                {
+                    // 处理文件格式或加密错误
+                    MessageBox.Show("文件名 " + filename + $"文件格式错误或加密: {ex.Message}");
+                }
+
+                catch (System.IO.IOException ex) when (ex.Message.Contains("正由另一进程使用"))
+                {
+                    MessageBox.Show("文件名 " + filename + "正由另一进程使用");
+                    // System.Threading.Thread.Sleep(1000); // 等待1秒（可根据实际情况决定是否保留）
+                }
+                catch (Exception ex)
+                {
+                    this.Invoke((MethodInvoker)(() => { richLog.Text = ex.Message; }));
+                }
+
+                this.Invoke((MethodInvoker)(() =>
+                {
+                    toolStripStatusLabel1.Text = processedFiles + "/" + totalFiles + "处理完成" + filename;
+                    processedFiles++;
+                    toolStripProgressBar1.Value = processedFiles;
+                }));
+            }
+        }
+
+        /// <summary>
+        ///     获取指定目录下所有指定扩展名的文件
+        /// </summary>
+        private List<string> RetrieveFiles(TyFile file, DirectoryInfo catalog, string extension)
+        {
+            var filenames = new List<string>();
+            file.FileRetrieval(catalog, extension, null, ref filenames);
+            return filenames;
+        }
+
+        /// <summary>
+        ///     将所有 .xls 文件转换为 .xlsx，并删除原文件
+        /// </summary>
+        private void ConvertXlsToXlsx(IEnumerable<string> filenames)
+        {
+            foreach (var filename in filenames)
+            {
+                var fileInfo = new FileInfo(filename);
+                if (fileInfo.Extension != ".xls") continue;
+
+                // 用 EPPlus 读取 .xls 文件并保存为 .xlsx
+                using (var stream = new FileStream(filename, FileMode.Open, FileAccess.Read))
+                {
+                    var workbook = new ExcelPackage();
+                    workbook.Load(stream);
+
+                    // 新文件名为原名加 x
+                    var newFilePath = Path.Combine(fileInfo.DirectoryName, fileInfo.Name + "x");
+                    using (var saveStream = new FileStream(newFilePath, FileMode.Create))
+                    {
+                        workbook.SaveAs(saveStream);
+                    }
+                }
+
+                // 删除旧的 .xls 文件
+                FileUtil.TryDelete(filename);
+            }
+        }
+
+
+        /// <summary>
+        ///     处理单个工作表，完成数据核对和结果写入
+        /// </summary>
+        private void ProcessKdWorksheet(ExcelWorksheet worksheet)
+        {
+            var newRows = new List<object[]>();
+            var headRow = ReadHeaderRow(worksheet); // 读取表头
+            var targetStrings = new List<string> { "逆向目的地", "退改件费用", "拦截时间" };
+
+            // bool containsTargetGroup = ContainsAny(headRow, targetStrings):
+            bool containsTargetGroup = headRow.Any(header => targetStrings.Any(target => header.Contains(target)));
+            if (containsTargetGroup)
+            {
+                this.Invoke((MethodInvoker)(() => { richLog.Text += $"跳过退货表价格计算\t{worksheet.Name}\r\n"; }));
+                return;
+            }
+
+            var headIndices = FindHeaderIndices(headRow); // 查找关键字段索引
+            var errorMessage = string.Empty;
+            if (!IsHeaderValid(headIndices, out errorMessage))
+            {
+                this.Invoke((MethodInvoker)(() => { richLog.Text += $"{worksheet.Name}\t{errorMessage}\r\n"; }));
+                return; // 表头不全则跳过
+            }
+
+            // 处理每一行数据
+            for (var rowNumber = 1; rowNumber <= worksheet.Dimension.Rows; rowNumber++)
+            {
+                var oldCells = ReadRowData(worksheet, rowNumber);
+                if (oldCells.Count < headRow.Count) continue;
+
+                if (rowNumber == 1)
+                {
+                    // 第一行是表头，添加扩展表头
+                    // AddHeaderRow(newRows, oldCells);
+                    var newrows = new List<object>(oldCells) //这里已将原来的添加进来了
+                    {
+                        "核对重量",
+                        "核对价格",
+                        "差价",
+                        "提示",
+                        "运算方法"
+                        //"核对网点名称",
+                    };
+                    newRows.Add(newrows.ToArray());
+                    continue;
+                }
+
+                // 处理数据行，生成新行
+                var newRowData = ProcessDataRow(oldCells, headIndices);
+                if (newRowData != null)
+                {
+                    newRows.Add(newRowData);
+                }
+            }
+
+            this.Invoke((MethodInvoker)(() => { richLog.Text += $"处理完成\t{worksheet.Name}\r\n"; }));
+            // 写回新数据并设置样式
+            WriteNewDataToWorksheet(worksheet, newRows);
+            StyleWorksheet(worksheet, newRows, headIndices);
+        }
+
+        /// <summary>
+        ///     读取表头行
+        /// </summary>
+        private List<string> ReadHeaderRow(ExcelWorksheet worksheet)
+        {
+            var headRow = new List<string>();
+            if (worksheet.Dimension != null) // 检查Dimension是否为null
+            {
+                for (int colIndex = 1; colIndex <= worksheet.Dimension.Columns; colIndex++)
+                {
+                    headRow.Add(worksheet.Cells[1, colIndex].Value?.ToString() ?? string.Empty); // 处理单元格值可能为null的情况
+                }
+            }
+
+            return headRow;
+        }
+
+        /// <summary>
+        ///     查找表头中各关键字段的列索引（支持多级匹配和权重优先级）
+        ///     返回顺序：0-单号, 1-重量, 2-金额, 3-网点, 4-目的地, 5-城市, 6-体积重, 7-称重
+        /// </summary>
+        private int[] FindHeaderIndices(List<string> headRow)
+        {
+            // 索引顺序：单号,重量,金额,网点,目的地,城市,体积重,称重
+            var headIndices = new int[8];
+
+            // 定义匹配规则（按优先级排序）
+            var matchRules = new Dictionary<int, (string[] Keywords, int Weight)>
+            {
+                [0] = (new[] { "电子面单号", "运单号", "物流单号", "快递单号", "单号" }, 100),
+                [1] = (new[] { "计费重量", "结算重量", "重量" }, 100),
+                [2] = (new[] { "运费", "金额", "邮资", "费用", "结算金额" }, 100),
+                [3] = (new[] { "发货网点", "始发网点", "收件网点", "快递公司", "所属网点", "物流公司", "营销公司" }, 80),
+                [4] = (new[] { "目的省", "收件省", "目的地", "省", "省份" }, 80),
+                [5] = (new[] { "目的城市", "收件市", "城市", "市", "区" }, 60),
+                [6] = (new[] { "体积重", "体积重量", "抛重", "计泡重" }, 50),
+                [7] = (new[] { "实际重量", "称重", "实重", "测量重量" }, 50)
+            };
+
+            //重量取三个类型出来,备用 ,账单重1，体积重6,称,7
+
+            // 第一轮：精确匹配（完全包含关键词）
+            for (int col = 0; col < headRow.Count; col++)
+            {
+                string cell = headRow[col].Trim();
+                foreach (var rule in matchRules)
+                {
+                    if (headIndices[rule.Key] == 0 &&
+                        rule.Value.Keywords.Any(k => cell.Contains(k)))
+                    {
+                        headIndices[rule.Key] = col + 1; // +1转1-based索引
+                        break;
+                    }
+                }
+            }
+
+            // 第二轮：模糊匹配（未找到的字段尝试部分匹配）
+            for (int col = 0; col < headRow.Count; col++)
+            {
+                string cell = headRow[col].Trim().ToLower();
+                foreach (var rule in matchRules.Where(r => headIndices[r.Key] == 0))
+                {
+                    if (rule.Value.Keywords.Any(k => cell.Contains(k.ToLower())))
+                    {
+                        headIndices[rule.Key] = col + 1;
+                        break;
+                    }
+                }
+            }
+
+            // 处理同名冲突（如"重量"可能匹配到体积重）
+            HandleConflict(ref headIndices, headRow, 6, 1); // 体积重 vs 重量
+            HandleConflict(ref headIndices, headRow, 7, 1); // 称重 vs 重量
+            return headIndices;
+        }
+
+        /// <summary>
+        ///     处理列名冲突（优先保留权重高的匹配）
+        /// </summary>
+        private void HandleConflict(ref int[] indices, List<string> headRow, int checkIndex, int baseIndex)
+        {
+            if (indices[checkIndex] != 0 && indices[baseIndex] != 0 &&
+                indices[checkIndex] == indices[baseIndex])
+            {
+                // 如果两个字段指向同一列，根据业务规则重置其中一个
+                string cell = headRow[indices[checkIndex] - 1];
+                if (cell.Contains("体积") || cell.Contains("抛"))
+                    indices[baseIndex] = 0; // 重置重量索引
+                else
+                    indices[checkIndex] = 0; // 重置体积重索引
+            }
+        }
+
+        private bool IsHeaderValid(int[] requiredIndices, out string errorMessage)
+        {
+            //[0]电子面单号
+            //[1]计费重量
+            //[2]运费
+            //[3]发货网点
+            //[4]目的省
+            //[5]目的城市
+            //[6]体积重
+            //[7]实际重量
+            errorMessage = string.Empty;
+
+            // 定义需要检查的索引及其对应的字段名称
+            var requiredFields = new Dictionary<int, string>
+            {
+                { 0, "电子面单号" },
+                { 2, "运费" },
+                { 3, "发货网点" },
+                { 4, "目的省" }
+            };
+
+            // 定义重量相关字段
+            var weightFields = new Dictionary<int, string>
+            {
+                { 1, "计费重量" },
+                { 6, "体积重" },
+                { 7, "实际重量" }
+            };
+
+            // 检查必填字段
+            var missingRequiredFields = requiredFields
+                .Where(f => requiredIndices[f.Key] <= 0)
+                .Select(f => f.Value)
+                .ToList();
+
+            // 检查至少一个重量字段
+            bool hasAnyWeightField = weightFields
+                .Any(f => requiredIndices[f.Key] > 0);
+
+            // 构建错误信息
+            if (missingRequiredFields.Any())
+            {
+                errorMessage = $"缺少必填字段其中一项: {string.Join("、", missingRequiredFields)}。";
+            }
+
+            if (!hasAnyWeightField)
+            {
+                errorMessage += (errorMessage != "" ? " " : "") +
+                                $"缺少必填字段其中一项: {string.Join("、", weightFields.Values)}。";
+            }
+
+            // 返回验证结果
+            bool isValid = !missingRequiredFields.Any() && hasAnyWeightField;
+
+            if (isValid)
+            {
+                errorMessage = "所有字段验证通过";
+            }
+
+            return isValid;
+        }
+
+        /// <summary>
+        ///     判断字符串是否包含任意一个关键字
+        /// </summary>
+        private bool ContainsAny(string source, params string[] values)
+        {
+            return values.Any(value => source.Contains(value));
+        }
+
+        /// <summary>
+        ///     读取指定行的数据
+        /// </summary>
+        private List<object> ReadRowData(ExcelWorksheet worksheet, int rowNumber)
+        {
+            var oldCells = new List<object>();
+            for (int colIndex = 1; colIndex <= worksheet.Dimension.Columns; colIndex++)
+            {
+                oldCells.Add(worksheet.Cells[rowNumber, colIndex].Value);
+            }
+
+            return oldCells;
+        }
+
+        private object[] ProcessDataRow(List<object> oldCells, int[] headIndices)
+        {
+            // 1. 基础字段提取（安全解析）
+            decimal 账单价格 = oldCells[headIndices[2] - 1]?.ToString().ToDecimal() ?? 0.00M;
+            string 电子面单号 = oldCells[headIndices[0] - 1]?.ToString() ?? "";
+            string 账单网点名称 = oldCells[headIndices[3] - 1]?.ToString() ?? "";
+            string 账单目的省 = oldCells[headIndices[4] - 1]?.ToString() ?? "";
+
+            // 空值检查
+            if (账单价格 <= 0 || 电子面单号.IsNullOrEmpty() ||
+                账单网点名称.IsNullOrEmpty() || 账单目的省.IsNullOrEmpty())
+            {
+                return oldCells.ToArray();
+            }
+
+            // 2. 重量字段提取（安全解析）
+            string 账单目的市 = oldCells[headIndices[5] - 1]?.ToString() ?? "";
+            decimal 账单重量 = oldCells[headIndices[1] - 1]?.ToString().ToDecimal() ?? 0.00M;
+            decimal 快递实称重量 = headIndices[6] > 0 ? oldCells[headIndices[6] - 1]?.ToString().ToDecimal() ?? 0.00M : 0.00M;
+            decimal 快递体积重量 = headIndices[7] > 0 ? oldCells[headIndices[7] - 1]?.ToString().ToDecimal() ?? 0.00M : 0.00M;
+            decimal erp重量 = headIndices.Length > 8 && headIndices[8] > 0
+                ? oldCells[headIndices[8] - 1]?.ToString().ToDecimal() ?? 0
+                : 0;
+
+
+            // 3. 核心重量计算逻辑（体积重/实际重取最大值）
+            decimal 最终重量 = CalculateFinalWeight(
+                volumeWeight: 快递体积重量,
+                actualWeight: 快递实称重量,
+                billWeight: 账单重量,
+                erpWeight: erp重量
+            );
+
+            // 4. 查找快递信息
+            var kdInfo = LstKD.FirstOrDefault(k => k.快递单号 == 电子面单号);
+
+            // 5. 价格计算
+            (decimal 实际价格, string 运算方法) = CalculateActualPrice(
+                kdInfo: kdInfo,
+                billShopName: 账单网点名称,
+                billProvince: 账单目的省,
+                billCity: 账单目的市,
+                finalWeight: 最终重量
+            );
+
+            // 6. 差价和提示信息
+            decimal 差价 = 实际价格 - 账单价格;
+            string 提示 = GenerateAlertMessage(
+                kdInfo: kdInfo,
+                finalWeight: 最终重量,
+                billWeight: 账单重量,
+                priceDiff: 差价
+            );
+
+            // 7. 返回新行数据
+            return new List<object>(oldCells)
+            {
+                最终重量, // 新增列：实际重量
+                实际价格, // 新增列：实际价格
+                差价, // 新增列：差价
+                提示, // 新增列：提示信息
+                运算方法 // 新增列：运算方法
+            }.ToArray();
+        }
+
+        /// <summary>
+        ///     计算最终重量（体积重和实际重取最大值，都没有则取账单重量）
+        /// </summary>
+        private decimal CalculateFinalWeight(decimal volumeWeight, decimal actualWeight, decimal billWeight,
+            decimal erpWeight)
+        {
+            // 优先级1:尝试ERP重量
+            if (erpWeight > 0)
+                return erpWeight;
+            // 优先级2：取体积重和实际称重的最大值
+            decimal physicalWeight = Math.Max(volumeWeight, actualWeight);
+            // 优先级3：都无效则返回账单重量
+            return Math.Max(physicalWeight, billWeight);
+        }
+
+        /// <summary>
+        ///     计算实际价格和运算方法
+        /// </summary>
+        private (decimal price, string method) CalculateActualPrice(ExpressInfo kdInfo, string billShopName,
+            string billProvince, string billCity, decimal finalWeight)
+        {
+            // 情况1：有快递单号且有内部重量
+            if (kdInfo != null && kdInfo.内部重量.ToDecimal() > 0)
+            {
+                string 网点名称 = kdInfo.网点名称;
+                string 收件省 = kdInfo.收件省;
+
+                if (string.IsNullOrEmpty(网点名称))
+                {
+                    网点名称 = billShopName;
+                    收件省 = billProvince;
+                }
+
+                return (
+                    kdInfo.预算费用,
+                    kdTool.GetRuleStr(kdTool.SelectRule(网点名称, 收件省, billCity), finalWeight)
+                );
+            }
+
+            // 情况2/3/4：其他情况统一处理
+            decimal weight = finalWeight;
+
+            // 特殊业务规则：超过30kg的随机调整
+            if (kdInfo != null && weight > 30)
+            {
+                weight = Utility.GetRandom(28, 29);
+            }
+
+            return (
+                kdTool.Calac(billShopName, billProvince, billCity, weight),
+                kdTool.GetRuleStr(kdTool.SelectRule(billShopName, billProvince, billCity), weight)
+            );
+        }
+
+        /// <summary>
+        ///     生成提示信息
+        /// </summary>
+        private string GenerateAlertMessage(ExpressInfo kdInfo, decimal finalWeight, decimal billWeight,
+            decimal priceDiff)
+        {
+            if (kdInfo == null)
+                return "未找到快递记录";
+
+            if (kdInfo.内部重量.ToDecimal() <= 0)
+                return "快递记录无重量数据";
+
+            if (Math.Abs(finalWeight - billWeight) > 0.1m)
+                return $"重量差异: 实际{finalWeight}kg vs 账单{billWeight}kg";
+
+            if (priceDiff != 0)
+                return $"价格差异: {priceDiff}元";
+
+            return "正常";
+        }
+
+        /// <summary>
+        ///     将新数据写回工作表
+        /// </summary>
+        private void WriteNewDataToWorksheet(ExcelWorksheet worksheet, List<object[]> newRows)
+        {
+            // 使用 LoadFromArrays 批量写入数据
+            worksheet.Cells[1, 1].LoadFromArrays(newRows);
+        }
+
+        /// <summary>
+        ///     设置工作表样式，差价为正绿色、为负红色
+        /// </summary>
+        private void StyleWorksheet(ExcelWorksheet worksheet, List<object[]> newRows, int[] headIndices)
+        {
+            // 1. 合法性检查
+            // 检查工作表维度（用于获取行列范围等信息）是否为空，newRows列表是否为空，以及newRows中的行数是否为0
+            // 如果其中任何一个条件满足，说明数据不完整或不存在，直接返回，避免后续操作出错
+            if (worksheet.Dimension == null || newRows == null || newRows.Count == 0)
+                return;
+
+            if (headIndices != null)
+            {
+                foreach (var colIndex in headIndices)
+                {
+                    // 只处理非零值的列索引
+                    if (colIndex > 0)
+                    {
+                        var cell = worksheet.Cells[1, colIndex];
+                        cell.Style.Fill.PatternType = ExcelFillStyle.Solid;
+                        cell.Style.Fill.BackgroundColor.SetColor(Color.LightGreen);
+
+                        //// 获取当前列的所有行
+                        //var columnRange = worksheet.Cells[1, colIndex, worksheet.Dimension.End.Row, colIndex];
+                        //columnRange.Style.Fill.PatternType = ExcelFillStyle.Solid;
+                        //columnRange.Style.Fill.BackgroundColor.SetColor(Color.LightGray);
+                    }
+                }
+            }
+
+            // 4. 设置表头样式（保持原有逻辑）
+            // 获取表头行（第1行，所有列）的单元格范围
+            // 获取总行数和总列数
+            int totalRows = worksheet.Dimension.End.Row;
+            int totalCols = worksheet.Dimension.End.Column;
+            // 只设置最后五列的表头样式  设置表头行的填充图案类型为实心填充（Solid）
+            int startCol = Math.Max(1, totalCols - 4); // 防止总列数小于5
+            var headerColumns = worksheet.Cells[1, startCol, totalRows, totalCols];
+
+            headerColumns.Style.Fill.PatternType = ExcelFillStyle.Solid;
+            headerColumns.Style.Fill.BackgroundColor.SetColor(Color.LightGray);
+
+            // 5. 查找差价列（保持原有逻辑）
+            // 创建一个字典用于存储表头值（字符串）到列索引（整数）的映射
+            var headerDict = new Dictionary<string, int>();
+            // 遍历工作表的所有列（从第1列到最后一列）
+            for (int colIndex = 1; colIndex <= worksheet.Dimension.Columns; colIndex++)
+            {
+                // 获取当前列第1行（表头行）的单元格值，并转换为字符串（如果值为null则转为空字符串）
+                var headerValue = worksheet.Cells[1, colIndex].Value?.ToString() ?? "";
+                // 将表头值和对应的列索引添加到字典中
+                headerDict[headerValue] = colIndex;
+            }
+
+            // 尝试从字典中获取名为 "差价" 的列索引
+            if (!headerDict.TryGetValue("差价", out int priceDifferenceColumnIndex))
+            {
+                // 如果没找到，输出提示信息并返回（因为无法进行差价列的颜色设置）
+                Console.WriteLine("未找到差价列，无法设置颜色");
+                return;
+            }
+
+            // 6. 设置差价单元格颜色（保持原有逻辑）
+            // 遍历从第2行到newRows.Count行（假设第1行是表头行，数据从第2行开始）
+            for (int rowIndex = 2; rowIndex <= newRows.Count; rowIndex++)
+            {
+                // 获取当前行差价列（priceDifferenceColumnIndex）的单元格
+                var priceDifferenceCell = worksheet.Cells[rowIndex, priceDifferenceColumnIndex];
+
+                // 尝试将单元格值转换为decimal类型（如果值本身就是decimal类型则直接赋值，否则设为0）
+                decimal priceDifference = priceDifferenceCell.Value is decimal d ? d : 0;
+
+
+                // 根据差价的正负设置单元格的填充颜色
+                if (priceDifference > 0)
+                {
+                    // 差价为正，设置为浅绿色背景（LightGreen），实心填充（Solid）
+                    priceDifferenceCell.Style.Fill.PatternType = ExcelFillStyle.Solid;
+                    priceDifferenceCell.Style.Fill.BackgroundColor.SetColor(Color.LightGreen);
+                }
+                else if (priceDifference < 0)
+                {
+                    // 差价为负，设置为浅珊瑚色背景（LightCoral），实心填充（Solid）
+                    priceDifferenceCell.Style.Fill.PatternType = ExcelFillStyle.Solid;
+                    priceDifferenceCell.Style.Fill.BackgroundColor.SetColor(Color.LightCoral);
+                }
+            }
+
+            // 7. 添加其他样式增强（可选）
+            // 自动调整从第1行到newRows.Count行，所有列的列宽，使其适合内容
+            //  worksheet.Cells[1, 1, newRows.Count, worksheet.Dimension.Columns].AutoFitColumns();
+
+
+            // 设置第一行的筛选
+            worksheet.Cells[1, 1, 1, totalCols].AutoFilter = true;
+            worksheet.Row(1).CustomHeight = true;
+            worksheet.Row(1).Height = Math.Max(15, Math.Min(worksheet.Row(1).Height, 50));
+
+
+            // 8. 设置边框
+            // 获取从第1行到newRows.Count行，所有列的单元格范围
+            using (var allCells = worksheet.Cells[1, 1, newRows.Count, worksheet.Dimension.Columns])
+            {
+                // 设置单元格范围的上、下、左、右边框样式为细边框（Thin）
+                allCells.Style.Border.Top.Style = ExcelBorderStyle.Thin;
+                allCells.Style.Border.Bottom.Style = ExcelBorderStyle.Thin;
+                allCells.Style.Border.Left.Style = ExcelBorderStyle.Thin;
+                allCells.Style.Border.Right.Style = ExcelBorderStyle.Thin;
+            }
+
+            // 9. 冻结表头行
+            // 冻结工作表的窗格，从第2行（表头行下方）和第1列开始，使表头行在滚动时保持可见
+            //  worksheet.View.FreezePanes(2, 1);
+        }
+
+        #endregion
+
+
+        private void button3_Click(object sender, EventArgs e)
+        {
+            if (Register.Validate.Check(true, out reginfo))
+                MessageBox.Show($"谢谢{reginfo.RegBase.OrganizationName}的支持");
+            else
+            {
+                MessageBox.Show("未注册");
+            }
+
+            //    if (Register.Validate.Check(false))
+            //        MessageBox.Show("验证成功");
+            //    else
+            //        MessageBox.Show("验证失败"); 
+        }
+    }
+}

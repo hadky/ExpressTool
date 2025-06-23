@@ -1,0 +1,21 @@
+﻿<?xml version='1.0'?>
+<Obfuscator>
+	<Var name="InPath" value="." />
+	<Var name="OutPath" value="..\Obfuscar" />
+	<Var name="DoNotCreateMappingFile" value="true" />
+	<Var name="HidePrivateApi" value="true" />
+
+
+	<!--   - 部分混淆 -->
+	<Module file="$(InPath)\ExpressTools.exe">
+		<SkipNamespace name="ExpressTools.Properties" />
+		<SkipType name="ExpressTools.Program" />
+	</Module>
+
+	<!--   - 完全混淆 -->
+	<Module file="$(InPath)\xNet.dll">
+		<!-- 这里放File1的混淆规则 -->
+	</Module>
+ 
+
+</Obfuscator>

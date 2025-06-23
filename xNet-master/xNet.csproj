@@ -1,0 +1,277 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="..\packages\Obfuscar.2.2.49\build\obfuscar.props" Condition="Exists('..\packages\Obfuscar.2.2.49\build\obfuscar.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProductVersion>8.0.30703</ProductVersion>
+    <SchemaVersion>2.0</SchemaVersion>
+    <ProjectGuid>{5D25D06E-0D35-42EF-BBA2-D5DE6E06CD04}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <RootNamespace>xNet</RootNamespace>
+    <AssemblyName>xNet</AssemblyName>
+    <TargetFrameworkVersion>v4.5</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <TargetFrameworkProfile>
+    </TargetFrameworkProfile>
+    <NuGetPackageImportStamp>
+    </NuGetPackageImportStamp>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>0</WarningLevel>
+    <DocumentationFile>bin\Debug\xNet.XML</DocumentationFile>
+    <Prefer32Bit>false</Prefer32Bit>
+    <LangVersion>default</LangVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>0</WarningLevel>
+    <DocumentationFile>bin\Release\xNet.xml</DocumentationFile>
+    <CodeAnalysisRuleSet>BasicCorrectnessRules.ruleset</CodeAnalysisRuleSet>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <LangVersion>default</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="ICSharpCode.SharpZipLib">
+      <HintPath>.\ICSharpCode.SharpZipLib.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.VisualBasic" />
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>.\Newtonsoft.Json.dll</HintPath>
+    </Reference>
+    <Reference Include="System" />
+    <Reference Include="System.configuration" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Management" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Web" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Xml.Linq" />
+    <Reference Include="System.Data.DataSetExtensions" />
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.Data" />
+    <Reference Include="System.Xml" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="AuthClient\AUTHORIZE.cs" />
+    <Compile Include="Cache\PersistentCache.cs" />
+    <Compile Include="Commons\InfoBox.cs" />
+    <Compile Include="Commons\TimeWatcher.cs" />
+    <Compile Include="Exceptions\ErrorException.cs" />
+    <Compile Include="Exceptions\FinishException.cs" />
+    <Compile Include="Exceptions\RetryException.cs" />
+    <Compile Include="Exceptions\TaskException.cs" />
+    <Compile Include="Exceptions\StopException.cs" />
+    <Compile Include="Extensions\IntExtensions.cs" />
+    <Compile Include="Commons\AddressConfig.cs" />
+    <Compile Include="Gsm\Gsm.cs" />
+    <Compile Include="Gsm\Msg.cs" />
+    <Compile Include="Gsm\SimCard.cs" />
+    <Compile Include="Helper\AdsLInfo.cs" />
+    <Compile Include="Helper\AdjustTimeHelp.cs" />
+    <Compile Include="Helper\Arguments.cs" />
+    <Compile Include="Helper\CommonConstants.cs" />
+    <Compile Include="Helper\ControlHelper.cs" />
+    <Compile Include="Helper\CoreUtility.cs" />
+    <Compile Include="Helper\FileHelper.cs" />
+    <Compile Include="Helper\GetGb2312StrokeCount.cs" />
+    <Compile Include="Helper\CommandParser.cs" />
+    <Compile Include="Helper\CountLock.cs" />
+    <Compile Include="Helper\DynamicJson.cs" />
+    <Compile Include="Helper\ImageHelper.cs" />
+    <Compile Include="Helper\JsonExt.cs" />
+    <Compile Include="Commons\SpeedLocker.cs" />
+    <Compile Include="Helper\JsonHelper.cs" />
+    <Compile Include="Helper\NetworkHelper.cs" />
+    <Compile Include="Helper\PinYin.cs" />
+    <Compile Include="Helper\RandomGenerator.cs" />
+    <Compile Include="Helper\RasdialHelp.cs" />
+    <Compile Include="Helper\RegistryEx.cs" />
+    <Compile Include="Helper\ResourceHelp.cs" />
+    <Compile Include="Helper\StringHelper.cs" />
+    <Compile Include="Helper\Utility.cs" />
+    <Compile Include="Helper\UUID.cs" />
+    <Compile Include="Helper\XmlSerializer.cs" />
+    <Compile Include="Helper\Parser.cs" />
+    <Compile Include="Helper\Computer.cs" />
+    <Compile Include="Helper\WinApi.cs" />
+    <Compile Include="Helper\Config.cs" />
+    <Compile Include="Extensions\Extension.cs" />
+    <Compile Include="Helper\FileUtil.cs" />
+    <Compile Include="Helper\xSerializable.cs" />
+    <Compile Include="Logging\AggregatePrinter.cs" />
+    <Compile Include="Logging\ConsoleControl.cs" />
+    <Compile Include="Logging\ConsolePrinter.cs" />
+    <Compile Include="Logging\FilePrinter.cs" />
+    <Compile Include="Logging\IPrinter.cs" />
+    <Compile Include="Logging\Logger.cs" />
+    <Compile Include="Models\AddressEntity.cs" />
+    <Compile Include="Models\Product.cs" />
+    <Compile Include="Models\Project.cs" />
+    <Compile Include="myHook\hook.cs" />
+    <Compile Include="myHook\hook_GetList.cs" />
+    <Compile Include="myHook\hook_GetWindow.cs" />
+    <Compile Include="myHook\hook_OptList.cs" />
+    <Compile Include="myHook\HookXssGetList.cs" />
+    <Compile Include="Ocrs\AggOcrManager.cs" />
+    <Compile Include="Ocrs\CodeInfo.cs" />
+    <Compile Include="Ocrs\OcrProviders\AntiOcr23.cs" />
+    <Compile Include="Ocrs\OcrProviders\DaMa2.cs" />
+    <Compile Include="Ocrs\OcrProviders\DecoderOcr.cs" />
+    <Compile Include="Ocrs\OcrProviders\FormOcr.cs" />
+    <Compile Include="Ocrs\Iocr.cs" />
+    <Compile Include="Ocrs\OcrHelper.cs" />
+    <Compile Include="Ocrs\OcrProviders\OcrProviderBase.cs" />
+    <Compile Include="Ocrs\OcrProviders\UUCloud.cs" />
+    <Compile Include="Ocrs\TskState.cs" />
+    <Compile Include="PanicBuyTask\LoginStatus.cs" />
+    <Compile Include="PanicBuyTask\PBClient.cs" />
+    <Compile Include="PanicBuyTask\PBTask.cs" />
+    <Compile Include="PanicBuyTask\PbTaskTest.cs" />
+    <Compile Include="ProxyProvider\AggProxyManager.cs" />
+    <Compile Include="ProxyProvider\IProxyProvider.cs" />
+    <Compile Include="ProxyProvider\LocalProxyProvider.cs" />
+    <Compile Include="ProxyProvider\RemoteProxyProvider.cs" />
+    <Compile Include="ProxyProvider\ProxyProviderBase.cs" />
+    <Compile Include="Resources.Designer.cs">
+      <AutoGen>True</AutoGen>
+      <DesignTime>True</DesignTime>
+      <DependentUpon>Resources.resx</DependentUpon>
+    </Compile>
+    <Compile Include="Helper\Function.cs" />
+    <Compile Include="Helper\xDictionary.cs" />
+    <Compile Include="Server\IServer.cs" />
+    <Compile Include="Server\OssDownloader.cs" />
+    <Compile Include="Server\OssUpdateHelp.cs" />
+    <Compile Include="Server\PBUtility.cs" />
+    <Compile Include="Server\ServerBase.cs" />
+    <Compile Include="SmartThreadPool\CallerThreadContext.cs" />
+    <Compile Include="SmartThreadPool\CanceledWorkItemsGroup.cs" />
+    <Compile Include="SmartThreadPool\EventWaitHandle.cs" />
+    <Compile Include="SmartThreadPool\EventWaitHandleFactory.cs" />
+    <Compile Include="SmartThreadPool\Exceptions.cs" />
+    <Compile Include="SmartThreadPool\Interfaces.cs" />
+    <Compile Include="SmartThreadPool\InternalInterfaces.cs" />
+    <Compile Include="SmartThreadPool\PriorityQueue.cs" />
+    <Compile Include="SmartThreadPool\SLExt.cs" />
+    <Compile Include="SmartThreadPool\SmartThreadPool.cs" />
+    <Compile Include="SmartThreadPool\SmartThreadPool.ThreadEntry.cs" />
+    <Compile Include="SmartThreadPool\Stopwatch.cs" />
+    <Compile Include="SmartThreadPool\STPEventWaitHandle.cs" />
+    <Compile Include="SmartThreadPool\STPPerformanceCounter.cs" />
+    <Compile Include="SmartThreadPool\STPStartInfo.cs" />
+    <Compile Include="SmartThreadPool\SynchronizedDictionary.cs" />
+    <Compile Include="SmartThreadPool\WIGStartInfo.cs" />
+    <Compile Include="SmartThreadPool\WorkItem.cs" />
+    <Compile Include="SmartThreadPool\WorkItem.WorkItemResult.cs" />
+    <Compile Include="SmartThreadPool\WorkItemFactory.cs" />
+    <Compile Include="SmartThreadPool\WorkItemInfo.cs" />
+    <Compile Include="SmartThreadPool\WorkItemResultTWrapper.cs" />
+    <Compile Include="SmartThreadPool\WorkItemsGroup.cs" />
+    <Compile Include="SmartThreadPool\WorkItemsGroupBase.cs" />
+    <Compile Include="SmartThreadPool\WorkItemsQueue.cs" />
+    <Compile Include="Task\ITask.cs" />
+    <Compile Include="Task\TaskPool.cs" />
+    <Compile Include="Task\Tasks\TestTask.cs" />
+    <Compile Include="Task\Tasks\WebTask.cs" />
+    <Compile Include="Task\xTask.cs" />
+    <Compile Include="WebBrowser\BaseWebBrowser.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="WebBrowser\ExtendedWebBrowser.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="WebBrowser\WebBrowserExtendedNavigatingEventArgs.cs" />
+    <Compile Include="xNet\Html.cs" />
+    <Compile Include="xNet\RequestParams.cs" />
+    <Compile Include="xNet\WebForm.cs" />
+    <Compile Include="xNet\~Http\Cookie\CookieManager.cs" />
+    <Compile Include="xNet\~Http\HttpExceptionStatus.cs" />
+    <Compile Include="xNet\~Http\HttpStatis.cs" />
+    <Compile Include="xNet\~Http\~Content\BytesContent.cs" />
+    <Compile Include="xNet\~Http\~Content\FileContent.cs" />
+    <Compile Include="xNet\~Http\~Content\FormUrlEncodedContent.cs" />
+    <Compile Include="xNet\~Http\~Content\HttpContent.cs" />
+    <Compile Include="xNet\~Http\HttpStatusCode.cs" />
+    <Compile Include="xNet\~Http\~Content\MultipartContent.cs" />
+    <Compile Include="xNet\~Http\~Content\StreamContent.cs" />
+    <Compile Include="xNet\~Http\~Content\StringContent.cs" />
+    <Compile Include="xNet\~Proxy\ChainProxyClient.cs" />
+    <Compile Include="xNet\~Http\~Misc\DownloadProgressChangedEventArgs.cs" />
+    <Compile Include="xNet\~Http\HttpHeader.cs" />
+    <Compile Include="xNet\~Http\~Misc\UploadProgressChangedEventArgs.cs" />
+    <Compile Include="xNet\~Internal\ExceptionHelper.cs" />
+    <Compile Include="xNet\NetException.cs" />
+    <Compile Include="xNet\WinInet.cs" />
+    <Compile Include="xNet\~Http\HttpMethod.cs" />
+    <Compile Include="xNet\~Http\CookieDictionary.cs" />
+    <Compile Include="xNet\~Proxy\HttpProxyClient.cs" />
+    <Compile Include="xNet\~Http\HttpException.cs" />
+    <Compile Include="xNet\~Http\HttpRequest.cs" />
+    <Compile Include="xNet\~Http\HttpResponse.cs" />
+    <Compile Include="xNet\~Http\Http.cs" />
+    <Compile Include="xNet\~Proxy\ProxyClient.cs" />
+    <Compile Include="xNet\~Proxy\ProxyType.cs" />
+    <Compile Include="xNet\~Proxy\ProxyException.cs" />
+    <Compile Include="xNet\~Internal\ProxyHelper.cs" />
+    <Compile Include="xNet\~Internal\SafeNativeMethods.cs" />
+    <Compile Include="xNet\~Proxy\Socks4aProxyClient.cs" />
+    <Compile Include="xNet\~Proxy\Socks4ProxyClient.cs" />
+    <Compile Include="xNet\~Proxy\Socks5ProxyClient.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources.resx">
+      <Generator>ResXFileCodeGenerator</Generator>
+      <LastGenOutput>Resources.Designer.cs</LastGenOutput>
+      <SubType>Designer</SubType>
+    </EmbeddedResource>
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="jquery.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Update.exe" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="packages.config" />
+    <None Include="SmartThreadPool\SmartThreadPool.csproj" />
+  </ItemGroup>
+  <ItemGroup />
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <PropertyGroup>
+    <PreBuildEvent>
+    </PreBuildEvent>
+  </PropertyGroup>
+  <PropertyGroup>
+    <PostBuildEvent>
+    </PostBuildEvent>
+  </PropertyGroup>
+  <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <ErrorText>这台计算机上缺少此项目引用的 NuGet 程序包。使用“NuGet 程序包还原”可下载这些程序包。有关更多信息，请参见 http://go.microsoft.com/fwlink/?LinkID=322105。缺少的文件是 {0}。</ErrorText>
+    </PropertyGroup>
+    <Error Condition="!Exists('..\packages\Obfuscar.2.2.49\build\obfuscar.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Obfuscar.2.2.49\build\obfuscar.props'))" />
+  </Target>
+  <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 
+       Other similar extension points exist, see Microsoft.Common.targets.
+  <Target Name="BeforeBuild">
+  </Target>
+  <Target Name="AfterBuild">
+  </Target>
+  -->
+</Project>
