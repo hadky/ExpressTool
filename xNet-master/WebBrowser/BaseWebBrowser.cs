@@ -11,47 +11,62 @@ using xNet.Helper;
 
 namespace xNet.WebBrowser
 {
+    /// <summary>
+    /// 基础WebBrowser扩展类，封装了脚本注入、Cookie管理、表单数据获取等常用功能。
+    /// </summary>
     public class BaseWebBrowser : ExtendedWebBrowser
     {
         public BaseWebBrowser()
         {
-            ScriptErrorsSuppressed = true;
-            BeforeNewWindow += On_BeforeNewWindow;
-            ProgressChanged += delegate(object sender, WebBrowserProgressChangedEventArgs e)
+            ScriptErrorsSuppressed = true; // 屏蔽脚本错误弹窗
+            BeforeNewWindow += On_BeforeNewWindow; // 拦截新窗口事件
+            ProgressChanged += delegate (object sender, WebBrowserProgressChangedEventArgs e)
             {
+                // 页面加载完成时检测DOM是否就绪
                 if (e.CurrentProgress == e.MaximumProgress) DomReadyChecker();
             };
         }
 
+        // 导入WinInet API，用于重置Session和Cookie操作
         [DllImport("wininet.dll", SetLastError = true)]
-        private static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer,
-            int lpdwBufferLength);
+        private static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int lpdwBufferLength);
 
         /// <summary>
-        ///     重置Cookie
+        /// 重置Cookie（清理IE Cookie文件夹和Session）
         /// </summary>
         public void ResetCookie()
         {
             ResetSession();
             if (Document != null && Document.Cookie != null)
             {
+                // 这里的Remove没有实际作用，仅为示例
                 var remove = Document.Cookie.Remove(0, Document.Cookie.Count() - 1);
             }
 
+            // 删除Cookies文件夹下所有Cookie文件
             var theCookies = Directory.GetFiles(Environment.GetFolderPath(Environment.SpecialFolder.Cookies));
             foreach (var currentFile in theCookies) FileUtil.TryDelete(currentFile);
         }
 
+        /// <summary>
+        /// 重置Session（清理IE缓存Session）
+        /// </summary>
         public static void ResetSession()
         {
             InternetSetOption(IntPtr.Zero, 42, IntPtr.Zero, 0);
         }
 
+        /// <summary>
+        /// 注入JS脚本（自动生成ID）
+        /// </summary>
         public void InstallScript(string code)
         {
             installScript(null, null, code, true);
         }
 
+        /// <summary>
+        /// 生成唯一脚本ID
+        /// </summary>
         private string MakeKey(string key)
         {
             if (string.IsNullOrEmpty(key))
@@ -60,6 +75,9 @@ namespace xNet.WebBrowser
             return $"script_{key}";
         }
 
+        /// <summary>
+        /// 注入JS脚本（可指定ID、URL、是否覆盖）
+        /// </summary>
         private void installScript(string id, Uri scriptUrl, string code, bool isOverWrite)
         {
             this.Invoke(() =>
@@ -67,6 +85,7 @@ namespace xNet.WebBrowser
                 if (Document == null && scriptUrl == null && string.IsNullOrEmpty(code)) return;
                 if (string.IsNullOrEmpty(id)) id = MakeKey(null);
                 HtmlElement htmlElement = null;
+                // 查找是否已存在同ID的script标签
                 foreach (HtmlElement htmlElement2 in Document.GetElementsByTagName("script"))
                     if (htmlElement2.Id == id)
                     {
@@ -75,10 +94,10 @@ namespace xNet.WebBrowser
                             htmlElement = htmlElement2;
                             break;
                         }
-
                         return;
                     }
 
+                // 不存在则新建script标签
                 if (null == htmlElement)
                 {
                     htmlElement = Document.CreateElement("script");
@@ -99,21 +118,33 @@ namespace xNet.WebBrowser
             });
         }
 
+        /// <summary>
+        /// 注入JS脚本（指定ID）
+        /// </summary>
         public void InstallScript(string code, string id)
         {
             installScript(id, null, code, true);
         }
 
+        /// <summary>
+        /// 执行JS代码（自动生成ID）
+        /// </summary>
         public void RunJs(string code)
         {
             RunJs(code, null);
         }
 
+        /// <summary>
+        /// 执行JS代码（指定ID）
+        /// </summary>
         public void RunJs(string code, string id)
         {
             Function.IgnoreException(() => InstallScript(code, id));
         }
 
+        /// <summary>
+        /// 执行JS函数并获取返回值
+        /// </summary>
         public string GetJsReturn(string fun)
         {
             var ret2 = string.Empty;
@@ -130,10 +161,12 @@ namespace xNet.WebBrowser
                 }));
             }, 3);
 
-
             return ret2;
         }
 
+        /// <summary>
+        /// 调用JS方法（可指定frame）
+        /// </summary>
         public object InvokeScript(string methodName, object[] parameters, string framePath)
         {
             object result;
@@ -143,12 +176,14 @@ namespace xNet.WebBrowser
                 result = Function.RetryIfWebError(() =>
                 {
                     var document = GetDocument(framePath);
-
                     return document.InvokeScript(methodName, parameters);
                 }, 3);
             return result;
         }
 
+        /// <summary>
+        /// 获取指定frame下的HtmlDocument对象
+        /// </summary>
         public HtmlDocument GetDocument(string framePath)
         {
             HtmlDocument result;
@@ -178,23 +213,22 @@ namespace xNet.WebBrowser
                                 document = document.Window.Frames[text].Document;
                         }
                     }
-
                     result = document;
                 }
             }
-
             return result;
         }
 
-        //public string GetCookies()
-        //{
-        //    var ret2 = string.Empty;
-        //    Invoke((MethodInvoker) (() => { ret2 = Document.Cookie; }));
-        //    return ret2;
-        //}
+        // public string GetCookies() { ... } // 注释掉的代码，获取当前页面Cookie
 
+        /// <summary>
+        /// DOM就绪事件
+        /// </summary>
         public event WebBrowserDocumentCompletedEventHandler DomReady;
 
+        /// <summary>
+        /// 获取当前页面HTML源码
+        /// </summary>
         public string GetCurrentHtml(Encoding encodingType = null)
         {
             using (var documentStream = DocumentStream)
@@ -207,6 +241,9 @@ namespace xNet.WebBrowser
             }
         }
 
+        /// <summary>
+        /// 检查DOM是否就绪并触发DomReady事件
+        /// </summary>
         private void DomReadyChecker()
         {
             if (DomReady == null) return;
@@ -225,20 +262,25 @@ namespace xNet.WebBrowser
                 {
                     Monitor.Exit(this);
                 }
-
                 DomReady(this, new WebBrowserDocumentCompletedEventArgs(Url));
             }
         }
 
+        /// <summary>
+        /// 拦截新窗口事件，强制在当前窗口打开
+        /// </summary>
         private void On_BeforeNewWindow(object sender, WebBrowserExtendedNavigatingEventArgs e)
         {
             e.Cancel = true;
             ((ExtendedWebBrowser)sender).Navigate(e.Url);
         }
 
+        /// <summary>
+        /// 获取表单数据（排除指定字段）
+        /// </summary>
         public virtual List<KeyValuePair<string, string>> GetPostData(string formName, string[] excArr = null)
         {
-            getDomValue getDomValue = delegate(HtmlElement selObj)
+            getDomValue getDomValue = delegate (HtmlElement selObj)
             {
                 string result2;
                 foreach (HtmlElement htmlElement3 in selObj.GetElementsByTagName("option"))
@@ -247,7 +289,6 @@ namespace xNet.WebBrowser
                         result2 = htmlElement3.GetAttribute("value");
                         return result2;
                     }
-
                 result2 = "";
                 return result2;
             };
@@ -263,6 +304,7 @@ namespace xNet.WebBrowser
                 }
                 else
                 {
+                    // 处理input标签
                     foreach (HtmlElement htmlElement2 in htmlElement.GetElementsByTagName("input"))
                     {
                         var name = htmlElement2.Name;
@@ -285,11 +327,12 @@ namespace xNet.WebBrowser
                             }
                         }
                     }
-
+                    // 处理textarea标签
                     list2.AddRange(from HtmlElement htmlElement2 in htmlElement.GetElementsByTagName("textarea")
-                        select new KeyValuePair<string, string>(htmlElement2.Name, htmlElement2.GetAttribute("value")));
+                                   select new KeyValuePair<string, string>(htmlElement2.Name, htmlElement2.GetAttribute("value")));
+                    // 处理select标签
                     list2.AddRange(from HtmlElement htmlElement2 in htmlElement.GetElementsByTagName("select")
-                        select new KeyValuePair<string, string>(htmlElement2.Name, getDomValue(htmlElement2)));
+                                   select new KeyValuePair<string, string>(htmlElement2.Name, getDomValue(htmlElement2)));
                     result = list2;
                 }
             }
@@ -297,10 +340,12 @@ namespace xNet.WebBrowser
             {
                 result = null;
             }
-
             return result;
         }
 
+        /// <summary>
+        /// 执行JS代码并获取返回值（线程安全）
+        /// </summary>
         public string GetJSReturn(string funInnerCode)
         {
             string result;
@@ -323,10 +368,7 @@ namespace xNet.WebBrowser
                 {
                     var text = "_run_js_code" + Guid.NewGuid().GetHashCode().ToString().Replace("-", "");
                     var text2 = string.Concat("function ", text, "(){", funInnerCode, "}");
-                    Document.InvokeScript("eval", new object[]
-                    {
-                        text2
-                    });
+                    Document.InvokeScript("eval", new object[] { text2 });
                     var obj2 = Document.InvokeScript(text, null);
                     if (obj2 == null)
                         result = null;
@@ -334,21 +376,23 @@ namespace xNet.WebBrowser
                         result = obj2.ToString();
                 }
             }
-
             return result;
         }
 
+        /// <summary>
+        /// 执行JS代码（线程安全）
+        /// </summary>
         public void RunJsCode(string jsCode)
         {
             if (InvokeRequired)
                 Invoke(new StringArgDelegate(RunJsCode), jsCode);
             else
-                Document.InvokeScript("eval", new object[]
-                {
-                    jsCode
-                });
+                Document.InvokeScript("eval", new object[] { jsCode });
         }
 
+        /// <summary>
+        /// 通过JS获取指定Cookie值
+        /// </summary>
         public string GetCookieByJS(string name)
         {
             var str =
@@ -356,14 +400,21 @@ namespace xNet.WebBrowser
             return GetJSReturn(str + ";return __getCookie__('" + name + "');");
         }
 
+        // 设置Cookie的WinInet API
         [DllImport("wininet.dll", CharSet = CharSet.Auto, SetLastError = true)]
         private static extern bool InternetSetCookie(string url, string cookieName, string cookieData);
 
+        /// <summary>
+        /// 设置单个Cookie
+        /// </summary>
         public void SetCookie(string url, string name, string value)
         {
             InternetSetCookie(url, name, value);
         }
 
+        /// <summary>
+        /// 批量设置Cookie（以;分隔的Cookie字符串）
+        /// </summary>
         public void SetCookie(string url, string Cookiestr)
         {
             var lst = Cookiestr.Split(';');
@@ -374,28 +425,24 @@ namespace xNet.WebBrowser
             }
         }
 
-        //[DllImport("wininet.dll", CharSet = CharSet.Auto, SetLastError = true)]
-        //private static extern bool InternetGetCookieEx(string pchURL, string pchCookieName, StringBuilder pchCookieData,
-        //    ref int pcchCookieData, int dwFlags, object lpReserved);
-
+        // 获取Cookie的WinInet API
         [DllImport("wininet.dll", CharSet = CharSet.Auto, SetLastError = true)]
         private static extern bool InternetGetCookieEx(string pchURL, string pchCookieName, StringBuilder pchCookieData,
-            ref
-                uint pcchCookieData, int dwFlags, IntPtr lpReserved);
+            ref uint pcchCookieData, int dwFlags, IntPtr lpReserved);
 
+        /// <summary>
+        /// 通过API获取所有Cookie
+        /// </summary>
         public string GetAllCookieByApi(string url = "")
         {
-            if (url.IsNullOrEmpty()) url = Document.Url.ToString(); // + Document.Domain;
+            if (url.IsNullOrEmpty()) url = Document.Url.ToString();
 
             uint datasize = 256;
-
             var cookieData = new StringBuilder((int)datasize);
 
             if (!InternetGetCookieEx(url, null, cookieData, ref datasize, 0x2000, IntPtr.Zero))
-
             {
                 if (datasize < 0)
-
                     return null;
 
                 cookieData = new StringBuilder((int)datasize);
@@ -407,7 +454,9 @@ namespace xNet.WebBrowser
             return cookieData.ToString();
         }
 
-
+        /// <summary>
+        /// 通过文件方式获取所有Cookie（兼容性较差）
+        /// </summary>
         public string GetAllCookieByFile(string url = null)
         {
             string result;
@@ -429,7 +478,7 @@ namespace xNet.WebBrowser
                 if (string.IsNullOrEmpty(folderPath))
                 {
                     var registryEx = new RegistryEx("CURRENT_USER");
-                    registryEx.GetRegVal("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders",
+                    registryEx.GetRegistryValue("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders",
                         "Container", "");
                 }
 
@@ -511,7 +560,7 @@ namespace xNet.WebBrowser
                     result = stringBuilder.ToString();
                 }
             }
-            catch (Exception var_15_43A)
+            catch (Exception)
             {
                 result = null;
             }
@@ -519,13 +568,18 @@ namespace xNet.WebBrowser
             return result;
         }
 
+        /// <summary>
+        /// 获取当前页面所有Cookie（优先用Document.Cookie，其次API，最后文件）
+        /// </summary>
         public string GetCookies(string url = null)
         {
             var text = (DocumentCookie() ?? GetAllCookieByApi(url)) ?? GetAllCookieByFile(url);
             return text;
         }
 
-
+        /// <summary>
+        /// 获取当前页面Cookie（线程安全）
+        /// </summary>
         private string DocumentCookie()
         {
             var ret2 = string.Empty;
@@ -533,12 +587,10 @@ namespace xNet.WebBrowser
             return ret2;
         }
 
+        // 委托定义
         private delegate void StringArgDelegate(string str);
-
         private delegate string StringDelegate(string str);
-
         private delegate void fun();
-
         private delegate string getDomValue(HtmlElement selObj);
     }
 }

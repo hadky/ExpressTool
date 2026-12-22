@@ -7,12 +7,16 @@ public class MonthOnlyDateTimePicker : DateTimePicker
     {
         Format = DateTimePickerFormat.Custom;
         CustomFormat = "yyyy-MM";
+        ShowUpDown = true;
         ValueChanged += MonthOnlyDateTimePicker_ValueChanged;
     }
 
     private void MonthOnlyDateTimePicker_ValueChanged(object sender, EventArgs e)
     {
-        DateTime selectedDate = Value;
-        Value = new DateTime(selectedDate.Year, selectedDate.Month, 1);
+        var selectedDate = Value;
+        if (selectedDate.Day != 1)
+        {
+            Value = new DateTime(selectedDate.Year, selectedDate.Month, 1);
+        }
     }
 }

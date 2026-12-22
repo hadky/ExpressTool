@@ -228,8 +228,7 @@ namespace xNet.Helper
             var text = File.ReadAllLines(path, encoding);
             return text.ToList();
         }
-
-
+         
         public static List<List<string>> ReadLines(string path, int minColumn, bool emptyIfNotExists = false)
         {
             var text = "";

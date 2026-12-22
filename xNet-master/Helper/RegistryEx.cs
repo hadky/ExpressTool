@@ -1,129 +1,134 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
 using Microsoft.Win32;
 
 namespace xNet.Helper
 {
     public class RegistryEx
     {
-        private static RegistryKey rootkey;
-        public RegistryEx(string RootKey)
+        private readonly RegistryKey _rootKey; // 定义根注册表键
+
+        // 构造函数，根据传入的根键名称设置相应的注册表根键
+        public RegistryEx(string rootKey)
         {
-            string text = RootKey.ToUpper();
-            switch (text)
+            switch (rootKey.ToUpper())
             {
                 case "CLASSES_ROOT":
-                    RegistryEx.rootkey = Registry.ClassesRoot;
-                    return;
+                    _rootKey = Registry.ClassesRoot;
+                    break;
                 case "CURRENT_USER":
-                    RegistryEx.rootkey = Registry.CurrentUser;
-                    return;
+                    _rootKey = Registry.CurrentUser;
+                    break;
                 case "LOCAL_MACHINE":
-                    RegistryEx.rootkey = Registry.LocalMachine;
-                    return;
+                    _rootKey = Registry.LocalMachine;
+                    break;
                 case "USERS":
-                    RegistryEx.rootkey = Registry.Users;
-                    return;
+                    _rootKey = Registry.Users;
+                    break;
                 case "CURRENT_CONFIG":
-                    RegistryEx.rootkey = Registry.CurrentConfig;
-                    return;
+                    _rootKey = Registry.CurrentConfig;
+                    break;
                 case "PERFORMANCE_DATA":
-                    RegistryEx.rootkey = Registry.PerformanceData;
-                    return;
+                    _rootKey = Registry.PerformanceData;
+                    break;
+                default:
+                    _rootKey = Registry.CurrentUser; // 默认使用当前用户根键
+                    break;
             }
-            RegistryEx.rootkey = Registry.CurrentUser;
         }
-        public string GetRegVal(string keypath, string keyname, string def)
+
+        // 获取注册表值的方法
+        public string GetRegistryValue(string keyPath, string keyName, string defaultValue)
         {
-            string result;
             try
             {
-                RegistryKey registryKey = RegistryEx.rootkey.OpenSubKey(keypath);
-                result = registryKey.GetValue(keyname, def).ToString();
-            }
-            catch
-            {
-                result = def;
-            }
-            return result;
-        }
-        public bool SetRegVal(string keypath, string keyname, object keyval, RegistryValueKind rgk = RegistryValueKind.String)
-        {
-            bool result;
-            try
-            {
-                RegistryKey registryKey = RegistryEx.rootkey.OpenSubKey(keypath, true);
-                if (registryKey == null)
+                using (var registryKey = _rootKey.OpenSubKey(keyPath))
                 {
-                    this.CreateRegKey(keypath);
-                    registryKey = RegistryEx.rootkey.OpenSubKey(keypath, true);
+                    if (registryKey != null)
+                    {
+                        var value = registryKey.GetValue(keyName);
+                        return value?.ToString() ?? defaultValue; // 如果值为null，则返回默认值
+                    }
                 }
-                registryKey.SetValue(keyname, keyval, rgk);
-                result = true;
             }
-            catch
+            catch (Exception ex)
             {
-                result = false;
+                // 记录异常信息
+                Console.WriteLine($"获取注册表值时出错: {ex.Message}");
             }
-            return result;
+            return defaultValue; // 返回默认值
         }
-        public RegistryKey CreateRegKey(string keypath)
+
+        // 设置注册表值的方法
+        public bool SetRegistryValue(string keyPath, string keyName, object keyValue, RegistryValueKind valueKind = RegistryValueKind.String)
         {
-            RegistryKey result;
             try
             {
-                result = RegistryEx.rootkey.CreateSubKey(keypath);
+                using (var registryKey = _rootKey.CreateSubKey(keyPath) ?? _rootKey.OpenSubKey(keyPath, true))
+                {
+                    if (registryKey != null)
+                    {
+                        registryKey.SetValue(keyName, keyValue, valueKind); // 设置注册表值
+                        return true; // 设置成功
+                    }
+                }
             }
-            catch
+            catch (Exception ex)
             {
-                result = null;
+                // 记录异常信息
+                Console.WriteLine($"设置注册表值时出错: {ex.Message}");
             }
-            return result;
+            return false; // 设置失败
         }
-        public bool DelRegSubKey(string keypath)
+
+        // 删除注册表子键的方法
+        public bool DeleteRegistrySubKey(string keyPath)
         {
-            bool result;
             try
             {
-                RegistryEx.rootkey.DeleteSubKey(keypath);
-                result = true;
+                _rootKey.DeleteSubKey(keyPath); // 删除指定的注册表子键
+                return true; // 删除成功
             }
-            catch
+            catch (Exception ex)
             {
-                result = false;
+                // 记录异常信息
+                Console.WriteLine($"删除注册表子键时出错: {ex.Message}");
             }
-            return result;
+            return false; // 删除失败
         }
-        public bool DelRegSubKeyTree(string keypath)
+
+        // 删除注册表子键树的方法
+        public bool DeleteRegistrySubKeyTree(string keyPath)
         {
-            bool result;
             try
             {
-                RegistryEx.rootkey.DeleteSubKeyTree(keypath);
-                result = true;
+                _rootKey.DeleteSubKeyTree(keyPath); // 删除指定的注册表子键及其所有子键
+                return true; // 删除成功
             }
-            catch
+            catch (Exception ex)
             {
-                result = false;
+                // 记录异常信息
+                Console.WriteLine($"删除注册表子键树时出错: {ex.Message}");
             }
-            return result;
+            return false; // 删除失败
         }
-        public bool DelRegKeyVal(string keypath, string keyname)
+
+        // 删除注册表键值的方法
+        public bool DeleteRegistryValue(string keyPath, string keyName)
         {
-            bool result;
             try
             {
-                RegistryKey registryKey = RegistryEx.rootkey.OpenSubKey(keypath, true);
-                registryKey.DeleteValue(keyname);
-                result = true;
+                using (var registryKey = _rootKey.OpenSubKey(keyPath, true))
+                {
+                    registryKey?.DeleteValue(keyName); // 删除指定的注册表键值
+                    return true; // 删除成功
+                }
             }
-            catch
+            catch (Exception ex)
             {
-                result = false;
+                // 记录异常信息
+                Console.WriteLine($"删除注册表键值时出错: {ex.Message}");
             }
-            return result;
+            return false; // 删除失败
         }
     }
 }

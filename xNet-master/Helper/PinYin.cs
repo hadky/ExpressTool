@@ -1,13 +1,18 @@
 ﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace xNet.Helper
+namespace xNet.xNet.Helper
 {
+    /// <summary>
+    /// 汉字转拼音工具类
+    /// </summary>
     public class PinYin
     {
+        // 汉字编码与拼音的映射表
         private static readonly Dictionary<int, string> Dictionary0;
 
         static PinYin()
@@ -414,94 +419,108 @@ namespace xNet.Helper
             Dictionary0 = nums;
         }
 
-        public static string ConverStrToPinying(string string0,bool Szm=false)
-        {
-            string0 = string0.Trim();
-            char chr = '\"';
-            string0 =
-                string0.Replace(" ", "")
-                    .Replace("?", "_")
-                    .Replace("\\", "_")
-                    .Replace("/", "_")
-                    .Replace(":", "")
-                    .Replace("*", "")
-                    .Replace(">", "")
-                    .Replace("<", "")
-                    .Replace("?", "")
-                    .Replace("|", "")
-                    .Replace("\"", "'")
-                    .Replace("(", "_")
-                    .Replace(")", "_")
-                    .Replace(";", "_");
-            string0 =
-                string0.Replace("，", ",")
-                    .Replace(chr.ToString(), "")
-                    .Replace(chr.ToString(), "")
-                    .Replace("；", "_")
-                    .Replace("。", "_")
-                    .Replace("[", "")
-                    .Replace("]", "")
-                    .Replace("【", "")
-                    .Replace("】", "");
-            string0 =
-                string0.Replace("{", "")
-                    .Replace("}", "")
-                    .Replace("^", "")
-                    .Replace("&", "_")
-                    .Replace("=", "")
-                    .Replace("~", "_")
-                    .Replace("@", "_")
-                    .Replace("￥", "");
-            var bytes = new byte[2];
-            var stringBuilder = new StringBuilder();
-            int num = 0;
-            int num1 = 0;
-            int num2 = 0;
-            char[] charArray = string0.ToCharArray();
-            for (int i = 0; i < charArray.Length; i++)
+  
+            // 静态构造函数，初始化映射表
+            
+            /// <summary>
+            /// 将字符串中的汉字转换为拼音（或首字母）
+            /// </summary>
+            /// <param name="string0">待转换的字符串</param>
+            /// <param name="Szm">是否只取首字母，默认false</param>
+            /// <returns>转换后的拼音字符串</returns>
+            public static string ConverStrToPinying(string string0, bool Szm = false)
             {
-                bytes = Encoding.Default.GetBytes(charArray[i].ToString());
-                if (bytes.Length != 1)
+                // 预处理：去除或替换特殊字符
+                string0 = string0.Trim();
+                char chr = '\"';
+                string0 =
+                    string0.Replace(" ", "")
+                        .Replace("?", "_")
+                        .Replace("\\", "_")
+                        .Replace("/", "_")
+                        .Replace(":", "")
+                        .Replace("*", "")
+                        .Replace(">", "")
+                        .Replace("<", "")
+                        .Replace("?", "")
+                        .Replace("|", "")
+                        .Replace("\"", "'")
+                        .Replace("(", "_")
+                        .Replace(")", "_")
+                        .Replace(";", "_");
+                string0 =
+                    string0.Replace("，", ",")
+                        .Replace(chr.ToString(), "")
+                        .Replace(chr.ToString(), "")
+                        .Replace("；", "_")
+                        .Replace("。", "_")
+                        .Replace("[", "")
+                        .Replace("]", "")
+                        .Replace("【", "")
+                        .Replace("】", "");
+                string0 =
+                    string0.Replace("{", "")
+                        .Replace("}", "")
+                        .Replace("^", "")
+                        .Replace("&", "_")
+                        .Replace("=", "")
+                        .Replace("~", "_")
+                        .Replace("@", "_")
+                        .Replace("￥", "");
+
+                var bytes = new byte[2];
+                var stringBuilder = new StringBuilder();
+                int num = 0;
+                int num1 = 0;
+                int num2 = 0;
+                char[] charArray = string0.ToCharArray();
+
+                // 遍历每个字符
+                for (int i = 0; i < charArray.Length; i++)
                 {
-                    num1 = bytes[0];
-                    num2 = bytes[1];
-                    num = num1 * 256 + num2 - 65536;
-                    if (!(num <= -10254 && num >= -20319))
+                    bytes = Encoding.Default.GetBytes(charArray[i].ToString());
+                    if (bytes.Length != 1) // 中文字符
                     {
-                        if (num != -9254)
+                        num1 = bytes[0];
+                        num2 = bytes[1];
+                        num = num1 * 256 + num2 - 65536;
+                        if (!(num <= -10254 && num >= -20319))
                         {
-                            stringBuilder.Append( charArray[i]);
+                            if (num != -9254)
+                            {
+                                stringBuilder.Append(charArray[i]);
+                            }
+                            else
+                            {
+                                stringBuilder.Append("zhen");
+                            }
+                        }
+                        else if (Dictionary0.ContainsKey(num))
+                        {
+                            stringBuilder.Append(Szm ? Dictionary0[num].ToCharArray().FirstOrDefault().ToString() : Dictionary0[num]);
                         }
                         else
                         {
-                            stringBuilder.Append("zhen");
-                        }
-                    }
-                    else if (Dictionary0.ContainsKey(num))
-                    {
-                        stringBuilder.Append(Szm ? Dictionary0[num].ToCharArray().FirstOrDefault().ToString() : Dictionary0[num]);
-                    }
-                    else
-                    {
-                        int num3 = num;
-                        while (num3 <= 0)
-                        {
-                            if (Dictionary0.ContainsKey(num3))
+                            int num3 = num;
+                            while (num3 <= 0)
                             {
-                                stringBuilder.Append(Szm ? Dictionary0[num3].ToCharArray().FirstOrDefault().ToString() : Dictionary0[num3]);
-                                break;
+                                if (Dictionary0.ContainsKey(num3))
+                                {
+                                    stringBuilder.Append(Szm ? Dictionary0[num3].ToCharArray().FirstOrDefault().ToString() : Dictionary0[num3]);
+                                    break;
+                                }
+                                num3--;
                             }
-                            num3--;
                         }
                     }
+                    else // 非中文字符，直接添加
+                    {
+                        stringBuilder.Append(charArray[i].ToString());
+                    }
                 }
-                else
-                {
-                    stringBuilder.Append(charArray[i].ToString());
-                }
+                // 只保留字母
+                string str = (new Regex("[^a-zA-Z]")).Replace(stringBuilder.ToString(), string.Empty);
+                return str;
             }
-            string str = (new Regex("[^a-zA-Z]")).Replace(stringBuilder.ToString(), string.Empty);
-            return str;
         }
     }
-}

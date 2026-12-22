@@ -6,17 +6,21 @@ namespace xNet.Helper
 {
     public class Computer
     {
+        // 单例实例
         private static Computer _instance;
-        public string ComputerName;
-        public string CpuId;
-        public string DiskId;
-        public string IpAddress;
-        public string LoginUserName;
-        public string MacAddress;
-        public string MotboardModel;
-        public string SystemType;
-        public string TotalPhysicalMemory; //单位：M 
 
+        // 计算机属性
+        public string ComputerName;          // 计算机名称
+        public string CpuId;                 // CPU ID
+        public string DiskId;                // 硬盘 ID
+        public string IpAddress;              // IP 地址
+        public string LoginUserName;         // 登录用户名
+        public string MacAddress;             // MAC 地址
+        public string MotboardModel;         // 主板型号
+        public string SystemType;             // 系统类型
+        public string TotalPhysicalMemory;    // 总物理内存（单位：M）
+
+        // 构造函数，初始化计算机信息
         public Computer()
         {
             CpuId = GetCpuId();
@@ -30,6 +34,7 @@ namespace xNet.Helper
             ComputerName = GetComputerName();
         }
 
+        // 单例模式获取实例
         public static Computer Instance()
         {
             if (_instance == null)
@@ -37,65 +42,55 @@ namespace xNet.Helper
             return _instance;
         }
 
+        // 获取CPU ID
         public string GetCpuId()
         {
             try
             {
-                //获取CPU序列号代码 
-                var cpuInfo = ""; //cpu序列号 
+                var cpuInfo = ""; // CPU序列号
                 var mc = new ManagementClass("Win32_Processor");
                 var moc = mc.GetInstances();
                 foreach (ManagementObject mo in moc)
                 {
                     cpuInfo = mo.Properties["ProcessorId"].Value.ToString();
                 }
-                moc = null;
-                mc = null;
                 return cpuInfo;
             }
             catch
             {
-                return "unknow";
-            }
-            finally
-            {
+                return "unknown"; // 出现异常时返回未知
             }
         }
 
+        // 获取MAC地址
         public string GetMacAddress()
         {
             try
             {
-                //获取网卡硬件地址 
-                var mac = "";
+                var mac = ""; // 网卡硬件地址
                 var mc = new ManagementClass("Win32_NetworkAdapterConfiguration");
                 var moc = mc.GetInstances();
                 foreach (ManagementObject mo in moc)
                 {
-                    if ((bool) mo["IPEnabled"])
+                    if ((bool)mo["IPEnabled"]) // 检查IP是否启用
                     {
                         mac = mo["MacAddress"].ToString();
                         break;
                     }
                 }
-                moc = null;
-                mc = null;
                 return mac;
             }
             catch
             {
-                return "unknow";
-            }
-            finally
-            {
+                return "unknown"; // 出现异常时返回未知
             }
         }
 
+        // 获取主板型号
         public string GetMotboardModel()
         {
             try
             {
-                ///改成取主板信息
                 var mc = new ManagementClass("WIN32_BaseBoard");
                 var moc = mc.GetInstances();
                 var serialNumber = "";
@@ -108,204 +103,162 @@ namespace xNet.Helper
             }
             catch
             {
-                return "unknow";
+                return "unknown"; // 出现异常时返回未知
             }
         }
 
+        // 获取IP地址
         public string GetIpAddress()
         {
             try
             {
-                //获取IP地址 
-                var st = "";
+                var ipAddress = ""; // IP地址
                 var mc = new ManagementClass("Win32_NetworkAdapterConfiguration");
                 var moc = mc.GetInstances();
                 foreach (ManagementObject mo in moc)
                 {
-                    if ((bool) mo["IPEnabled"])
+                    if ((bool)mo["IPEnabled"]) // 检查IP是否启用
                     {
-                        //st=mo["IpAddress"].ToString(); 
-                        Array ar;
-                        ar = (Array) mo.Properties["IpAddress"].Value;
-                        st = ar.GetValue(0).ToString();
+                        Array ar = (Array)mo.Properties["IpAddress"].Value; // 获取IP地址数组
+                        ipAddress = ar.GetValue(0).ToString(); // 取第一个IP地址
                         break;
                     }
                 }
-                moc = null;
-                mc = null;
-                return st;
+                return ipAddress;
             }
             catch
             {
-                return "unknow";
-            }
-            finally
-            {
+                return "unknown"; // 出现异常时返回未知
             }
         }
 
+        // 获取硬盘ID
         public string GetHddid()
         {
             try
             {
-                //获取硬盘ID 
-                var HDid = "";
+                var hddId = ""; // 硬盘ID
                 var mc = new ManagementClass("Win32_DiskDrive");
                 var moc = mc.GetInstances();
                 foreach (ManagementObject mo in moc)
                 {
-                    HDid = (string) mo.Properties["SerialNumber"].Value;
+                    hddId = (string)mo.Properties["SerialNumber"].Value; // 获取序列号
                 }
-                moc = null;
-                mc = null;
-                return HDid;
+                return hddId;
             }
             catch
             {
-                return "unknow";
-            }
-            finally
-            {
+                return "unknown"; // 出现异常时返回未知
             }
         }
 
         /// <summary>
-        ///     获取硬盘唯一序列号（不是卷标号），可能需要以管理员身份运行程序
+        /// 获取硬盘唯一序列号（不是卷标号），可能需要以管理员身份运行程序
         /// </summary>
-        /// <returns></returns>
+        /// <returns>硬盘ID</returns>
         public string GetDiskId()
         {
             try
             {
                 var wmiSearcher = new ManagementObjectSearcher
                 {
-                    Query = new SelectQuery(
-                        "Win32_DiskDrive",
-                        "",
-                        new[] {"PNPDeviceID", "signature"}
-                        )
+                    Query = new SelectQuery("Win32_DiskDrive", "", new[] { "PNPDeviceID", "signature" })
                 };
-                /*  PNPDeviceID   的数据是由四部分组成的：   
-      1、接口，通常有   IDE，ATA，SCSI；   
-      2、型号   
-      3、（可能）驱动版本号   
-      4、（可能）硬盘的出厂序列号
-      signature 需要程序以管理员身份运行（经过测试，2003系统上非管理员身份也可以运行，查相关资料说，可能在2000系统上获取的值为空）
-                 */
                 var myCollection = wmiSearcher.Get();
-                var em =
-                    myCollection.GetEnumerator();
-                em.MoveNext();
-                var mo = em.Current;
-                //string id = mo.Properties["PNPDeviceID"].Value.ToString().Trim();
-                var id = mo.Properties["signature"].Value.ToString().Trim();
+                var enumerator = myCollection.GetEnumerator();
+                enumerator.MoveNext();
+                var mo = enumerator.Current;
+                var id = mo.Properties["signature"].Value.ToString().Trim(); // 获取硬盘签名
                 return id;
             }
             catch
             {
-                return "unknow";
+                return "unknown"; // 出现异常时返回未知
             }
         }
 
         /// <summary>
-        ///     操作系统的登录用户名
+        /// 获取操作系统的登录用户名
         /// </summary>
-        /// <returns></returns>
+        /// <returns>用户名</returns>
         public string GetUserName()
         {
             try
             {
-                var st = "";
+                var userName = ""; // 登录用户名
                 var mc = new ManagementClass("Win32_ComputerSystem");
                 var moc = mc.GetInstances();
                 foreach (ManagementObject mo in moc)
                 {
-                    st = mo["UserName"].ToString();
+                    userName = mo["UserName"].ToString(); // 获取用户名
                 }
-                moc = null;
-                mc = null;
-                return st;
+                return userName;
             }
             catch
             {
-                return "unknow";
-            }
-            finally
-            {
+                return "unknown"; // 出现异常时返回未知
             }
         }
 
         /// <summary>
-        ///     PC类型
+        /// 获取PC类型
         /// </summary>
-        /// <returns></returns>
+        /// <returns>系统类型</returns>
         public string GetSystemType()
         {
             try
             {
-                var st = "";
+                var systemType = ""; // 系统类型
                 var mc = new ManagementClass("Win32_ComputerSystem");
                 var moc = mc.GetInstances();
                 foreach (ManagementObject mo in moc)
                 {
-                    st = mo["SystemType"].ToString();
+                    systemType = mo["SystemType"].ToString(); // 获取系统类型
                 }
-                moc = null;
-                mc = null;
-                return st;
+                return systemType;
             }
             catch
             {
-                return "unknow";
-            }
-            finally
-            {
+                return "unknown"; // 出现异常时返回未知
             }
         }
 
         /// <summary>
-        ///     物理内存
+        /// 获取物理内存
         /// </summary>
-        /// <returns></returns>
+        /// <returns>总物理内存</returns>
         public string GetTotalPhysicalMemory()
         {
             try
             {
-                var st = "";
+                var totalMemory = ""; // 总物理内存
                 var mc = new ManagementClass("Win32_ComputerSystem");
                 var moc = mc.GetInstances();
                 foreach (ManagementObject mo in moc)
                 {
-                    st = mo["TotalPhysicalMemory"].ToString();
+                    totalMemory = mo["TotalPhysicalMemory"].ToString(); // 获取总内存
                 }
-                moc = null;
-                mc = null;
-                return st;
+                return totalMemory;
             }
             catch
             {
-                return "unknow";
-            }
-            finally
-            {
+                return "unknown"; // 出现异常时返回未知
             }
         }
 
         /// <summary>
+        /// 获取计算机名称
         /// </summary>
-        /// <returns></returns>
+        /// <returns>计算机名称</returns>
         public string GetComputerName()
         {
             try
             {
-                return Dns.GetHostName();
+                return Dns.GetHostName(); // 获取计算机名称
             }
             catch
             {
-                return "unknow";
-            }
-            finally
-            {
+                return "unknown"; // 出现异常时返回未知
             }
         }
     }

@@ -3,205 +3,175 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
-using System.Text;
 using Microsoft.Win32;
 
 namespace xNet.Helper
 {
     public static class WinApi
     {
+        // 导入 Windows API 函数
         [DllImport("Kernel32.dll", CharSet = CharSet.None, ExactSpelling = false)]
         public static extern bool AllocConsole();
 
         [DllImport("user32.dll", CharSet = CharSet.None, ExactSpelling = false)]
         public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
         /// <summary>
         /// 关掉指定窗口
         /// </summary>
-        /// <param name="hDlg"></param>
-        /// <param name="nResult"></param>
-        /// <returns></returns>
+        /// <param name="hDlg">窗口句柄</param>
+        /// <param name="nResult">返回结果</param>
+        /// <returns>是否成功</returns>
         [DllImport("user32.dll")]
-
         public static extern bool EndDialog(IntPtr hDlg, out IntPtr nResult);
 
         /// <summary>
         /// 半窗口置前
         /// </summary>
-        /// <param name="hWnd"></param>
-        /// <param name="fAltTab"></param>
-        /// <returns></returns>
+        /// <param name="hWnd">窗口句柄</param>
+        /// <param name="fAltTab">是否使用 Alt+Tab</param>
+        /// <returns>是否成功</returns>
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         public static extern bool SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
 
         /// <summary>
-        /// 获取当前窗口IntPtr
+        /// 获取当前窗口的句柄
         /// </summary>
-        /// <returns></returns>
+        /// <returns>当前窗口的句柄</returns>
         [DllImport("user32.dll", CharSet = CharSet.Auto, ExactSpelling = true)]
         public static extern IntPtr GetActiveWindow();
+
         [DllImport("user32.dll")]
         public static extern IntPtr GetWindowDC(IntPtr hwnd);
 
         [DllImport("kernel32.dll", CharSet = CharSet.None, ExactSpelling = false)]
         public static extern bool FreeConsole();
 
-
         [DllImport("kernel32.dll", EntryPoint = "ReadProcessMemory")]
-        public static extern bool ReadProcessMemoryb
-            (
+        public static extern bool ReadProcessMemoryb(
             IntPtr hProcess,
             IntPtr lpBaseAddress,
             IntPtr lpBuffer,
             int nSize,
             IntPtr lpNumberOfBytesRead
-            );
+        );
 
         [DllImport("kernel32.dll")]
         public static extern bool ReadProcessMemory(
-            IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, int size, out int numBytesRead);
-
-        //[DllImport("FindQQDll.dll", EntryPoint = "GetLoginQQ", CharSet = CharSet.Unicode)]
-        //private static extern IntPtr ApigetLoginqq();
-
+            IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, int size, out int numBytesRead
+        );
 
         [DllImport("kernel32.dll", EntryPoint = "OpenProcess")]
         public static extern IntPtr OpenProcess(int dwDesiredAccess, bool bInheritHandle, int dwProcessId);
 
-
         [DllImport("kernel32.dll")]
         public static extern void CloseHandle(IntPtr hObject);
 
-        //写内存 
+        // 写内存
         [DllImport("kernel32.dll", EntryPoint = "WriteProcessMemory")]
-        public static extern bool WriteProcessMemory
-            (
+        public static extern bool WriteProcessMemory(
             IntPtr hProcess,
             IntPtr lpBaseAddress,
             int[] lpBuffer,
             int nSize,
             IntPtr lpNumberOfBytesWritten
-            );
-
+        );
 
         /// <summary>
-        ///     获取Adsl拨号名称
+        /// 获取 ADSL 拨号名称
         /// </summary>
-        /// <returns></returns>
+        /// <returns>ADSL 拨号名称列表</returns>
         public static List<string> GetADSLNames()
         {
-            var strs = new HashSet<string>(GetAdslNamesApi());
-            var strs1 = new HashSet<string>(GetAdslNamesRegistry());
-            return strs.Union(strs1).ToList<string>();
+            var apiNames = new HashSet<string>(GetAdslNamesApi());
+            var registryNames = new HashSet<string>(GetAdslNamesRegistry());
+            return apiNames.Union(registryNames).ToList();
         }
 
         private static List<string> GetAdslNamesApi()
         {
             int i;
-            var strs = new List<string>();
+            var names = new List<string>();
             int num = 1;
-            int num1 = 0;
-            int num2 = 0;
-            RasEntryName[] rasEntryNameArray = null;
-            num1 = Marshal.SizeOf(typeof(RasEntryName));
-            num2 = num * num1;
-            rasEntryNameArray = new RasEntryName[num];
-            rasEntryNameArray[0].dwSize = num1;
-            uint num3 = RasEnumEntries(null, null, rasEntryNameArray, ref num2, out num);
+            int size = Marshal.SizeOf(typeof(RasEntryName));
+            RasEntryName[] rasEntryNames = new RasEntryName[num];
+            rasEntryNames[0].dwSize = size;
+            uint result = RasEnumEntries(null, null, rasEntryNames, ref size, out num);
             if (num > 1)
             {
-                rasEntryNameArray = new RasEntryName[num];
-                for (i = 0; i < rasEntryNameArray.Length; i++)
+                rasEntryNames = new RasEntryName[num];
+                for (i = 0; i < rasEntryNames.Length; i++)
                 {
-                    rasEntryNameArray[i].dwSize = num1;
+                    rasEntryNames[i].dwSize = size;
                 }
-                num3 = RasEnumEntries(null, null, rasEntryNameArray, ref num2, out num);
+                result = RasEnumEntries(null, null, rasEntryNames, ref size, out num);
             }
             if (num > 0)
             {
-                for (i = 0; i < rasEntryNameArray.Length; i++)
+                for (i = 0; i < rasEntryNames.Length; i++)
                 {
-                    strs.Add(rasEntryNameArray[i].szEntryName);
+                    names.Add(rasEntryNames[i].szEntryName);
                 }
             }
-            return strs;
+            return names;
         }
 
         private static List<string> GetAdslNamesRegistry()
         {
-            List<string> strs;
-            RegistryKey registryKey = Registry.CurrentUser.OpenSubKey("RemoteAccess\\Profile");
-            strs = (registryKey != null ? registryKey.GetSubKeyNames().ToList() : new List<string>());
-            return strs;
+            using (var registryKey = Registry.CurrentUser.OpenSubKey("RemoteAccess\\Profile"))
+            {
+                return registryKey?.GetSubKeyNames().ToList() ?? new List<string>();
+            }
         }
 
         /// <summary>
-        ///     获取宽带账号密码类
+        /// 获取宽带账号密码
         /// </summary>
-        /// <param name="strEntryName"></param>
-        /// <param name="strPhoneNumber"></param>
-        /// <param name="strUserName"></param>
-        /// <param name="strPassword"></param>
-        /// <param name="bRememberPassword"></param>
-        /// <param name="strError"></param>
-        /// <returns></returns>
+        /// <param name="strEntryName">拨号名称</param>
+        /// <param name="strPhoneNumber">返回的电话号码</param>
+        /// <param name="strUserName">返回的用户名</param>
+        /// <param name="strPassword">返回的密码</param>
+        /// <param name="bRememberPassword">是否记住密码</param>
+        /// <param name="strError">错误信息</param>
+        /// <returns>是否成功</returns>
         public static bool GetEntryParams(string strEntryName, out string strPhoneNumber, out string strUserName,
             out string strPassword, out bool bRememberPassword, out string strError)
         {
-            bool flag;
-            bool flag1 = false;
-            var rASDIALPARAM = new RASDIALPARAMS();
-            rASDIALPARAM.dwSize = Marshal.SizeOf(rASDIALPARAM);
-            rASDIALPARAM.szEntryName = strEntryName;
-            int num = RasGetEntryDialParams(null, ref rASDIALPARAM, ref flag1);
-            if (num == 0)
+            bool isPasswordSaved = false;
+            var rasDialParams = new RASDIALPARAMS { dwSize = Marshal.SizeOf(typeof(RASDIALPARAMS)), szEntryName = strEntryName };
+            int result = RasGetEntryDialParams(null, ref rasDialParams, ref isPasswordSaved);
+            if (result == 0)
             {
-                strPhoneNumber = rASDIALPARAM.szPhoneNumber;
-                strUserName = rASDIALPARAM.szUserName;
-                if (!flag1)
-                {
-                    strPassword = null;
-                }
-                else
-                {
-                    strPassword = rASDIALPARAM.szPassword;
-                }
-                bRememberPassword = flag1;
+                strPhoneNumber = rasDialParams.szPhoneNumber;
+                strUserName = rasDialParams.szUserName;
+                strPassword = isPasswordSaved ? rasDialParams.szPassword : null;
+                bRememberPassword = isPasswordSaved;
                 strError = null;
-                flag = true;
+                return true;
             }
             else
             {
-                strError = GetErrorString(num);
+                strError = GetErrorString(result);
                 strPhoneNumber = null;
                 strUserName = null;
                 strPassword = null;
                 bRememberPassword = false;
-                strError = null;
-                flag = false;
+                return false;
             }
-            return flag;
         }
 
-        private static string GetErrorString(int nErrorValue)
+        private static string GetErrorString(int errorValue)
         {
-            string str;
-            if ((nErrorValue >= 600 && nErrorValue < 754))
+            if (errorValue >= 600 && errorValue < 754)
             {
-                int num = 256;
-                var str1 = new string(new char[num]);
-                if (RasGetErrorString(nErrorValue, str1, num) != 0)
+                const int bufferSize = 256;
+                var errorMessage = new string(new char[bufferSize]);
+                if (RasGetErrorString(errorValue, errorMessage, bufferSize) == 0)
                 {
-                    str1 = null;
-                }
-                if (!String.IsNullOrEmpty(str1))
-                {
-                    str = str1;
-                    return str;
+                    return errorMessage;
                 }
             }
-            str = null;
-            return str;
+            return null;
         }
 
         [DllImport("Kernel32.dll", CharSet = CharSet.None, ExactSpelling = false)]
@@ -211,9 +181,9 @@ namespace xNet.Helper
         public static extern IntPtr GetSystemMenu(IntPtr hWnd, IntPtr bRevert);
 
         /// <summary>
-        /// 当前使用用户是否系统超级管理员
+        /// 检查当前用户是否为系统管理员
         /// </summary>
-        /// <returns></returns>
+        /// <returns>是否为管理员</returns>
         public static bool IsAdministrator()
         {
             return (new WindowsPrincipal(WindowsIdentity.GetCurrent())).IsInRole(WindowsBuiltInRole.Administrator);
@@ -224,16 +194,16 @@ namespace xNet.Helper
             ref RASDIALPARAMS lpRasDialParams, int dwNotifierType, IntPtr lpvNotifier, ref int lphRasConn);
 
         [DllImport("rasapi32.dll", CharSet = CharSet.Auto, ExactSpelling = false)]
-        private static extern int RasEnumConnections([In] [Out] RASCONN[] lprasconn, ref int lpcb,
+        private static extern int RasEnumConnections([In][Out] RASCONN[] lprasconn, ref int lpcb,
             ref int lpcConnections);
 
         [DllImport("rasapi32.dll", CharSet = CharSet.Auto, ExactSpelling = false)]
         private static extern int RasEnumEntries(string reserved, string lpszPhonebook,
-            [In] [Out] RASENTRYNAME[] lprasentryname, ref int lpcb, ref int lpcEntries);
+            [In][Out] RASENTRYNAME[] lprasentryname, ref int lpcb, ref int lpcEntries);
 
         [DllImport("rasapi32.dll", CharSet = CharSet.Auto, ExactSpelling = false)]
         public static extern uint RasEnumEntries(string reserved, string lpszPhonebook,
-            [In] [Out] RasEntryName[] lprasentryname, ref int lpcb, out int lpcEntries);
+            [In][Out] RasEntryName[] lprasentryname, ref int lpcb, out int lpcEntries);
 
         [DllImport("rasapi32.dll", CharSet = CharSet.Auto, ExactSpelling = false)]
         private static extern int RasGetEntryDialParams(string lpszPhonebook, ref RASDIALPARAMS lprasdialparams,
@@ -244,7 +214,7 @@ namespace xNet.Helper
 
         [DllImport("rasapi32.dll", CharSet = CharSet.Auto, ExactSpelling = false)]
         private static extern uint RasGetProjectionInfo(int hrasconn, RASPROJECTION rasprojection,
-            [In] [Out] RASPPPIP lpprojection, ref uint lpcb);
+            [In][Out] RASPPPIP lpprojection, ref uint lpcb);
 
         [DllImport("rasapi32.dll", CharSet = CharSet.Auto, ExactSpelling = false)]
         private static extern int RasHangUp(int hrasconn);
@@ -258,12 +228,11 @@ namespace xNet.Helper
         [DllImport("Kernel32.dll", CharSet = CharSet.None, ExactSpelling = false)]
         public static extern bool SetLocalTime(ref SystemTime st);
 
+        // 结构体和枚举定义
         private struct RASCONN
         {
             internal int dwSize;
-
             internal int hrasconn;
-
             internal string szDeviceName;
             internal string szDeviceType;
             internal string szEntryName;
@@ -305,30 +274,23 @@ namespace xNet.Helper
             internal int dwSize;
             internal string szCallbackNumber;
             internal string szDomain;
-
             internal string szEntryName;
             internal string szPassword;
-
             internal string szPhoneNumber;
-
             internal string szUserName;
         }
 
         private struct RASENTRYNAME
         {
             internal int dwSize;
-
             internal string szEntryName;
         }
 
         public class RASPPPIP
         {
             public readonly int dwSize;
-
             public uint dwError;
-
             public string szIpAddress;
-
             public string szServerIpAddress;
         }
 
@@ -348,7 +310,6 @@ namespace xNet.Helper
         public struct RasEntryName
         {
             public int dwSize;
-
             public string szEntryName;
         }
 
@@ -365,43 +326,53 @@ namespace xNet.Helper
             public ushort vMilliseconds;
         }
 
+        /// <summary>
+        /// 设置本地时间
+        /// </summary>
+        /// <param name="dt">要设置的日期时间</param>
+        /// <returns>是否成功</returns>
         public static bool SetLocalTime(DateTime dt)
         {
-            SystemTime st = new SystemTime();
-            st.vYear = (ushort)dt.Year;
-            st.vMonth = (ushort)dt.Month;
-            st.vDay = (ushort)dt.Day;
-            st.vHour = (ushort)dt.Hour;
-            st.vMinute = (ushort)dt.Minute;
-            st.vSecond = (ushort)dt.Second;
+            SystemTime st = new SystemTime
+            {
+                vYear = (ushort)dt.Year,
+                vMonth = (ushort)dt.Month,
+                vDay = (ushort)dt.Day,
+                vHour = (ushort)dt.Hour,
+                vMinute = (ushort)dt.Minute,
+                vSecond = (ushort)dt.Second
+            };
             return SetLocalTime(ref st);
         }
 
         public class Win32
         {
             /// <summary>
-            ///     已物理分配
+            /// 已物理分配
             /// </summary>
             public const int MEM_COMMIT = 0x1000;
 
             public const int MEM_PRIVATE = 0x20000;
 
             /// <summary>
-            ///     可读写内存
+            /// 可读写内存
             /// </summary>
             public const int PAGE_READWRITE = 0x04;
 
-            [DllImport("kernel32.dll")] //查询内存块信息
+            [DllImport("kernel32.dll")]
             public static extern int VirtualQueryEx(
-                IntPtr hProcess, IntPtr lpAddress, out MEMORY_BASIC_INFORMATION lpBuffer, int dwLength);
+                IntPtr hProcess, IntPtr lpAddress, out MEMORY_BASIC_INFORMATION lpBuffer, int dwLength
+            );
 
             [DllImport("kernel32.dll")]
             public static extern bool ReadProcessMemory(
-                IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, int size, out int numBytesRead);
+                IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, int size, out int numBytesRead
+            );
 
             [DllImport("kernel32.dll")]
             public static extern bool WriteProcessMemory(
-                IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, int size, out int numBytesWrite);
+                IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, int size, out int numBytesWrite
+            );
 
             public struct MEMORY_BASIC_INFORMATION
             {

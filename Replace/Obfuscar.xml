@@ -12,10 +12,7 @@
 		<SkipType name="ExpressTools.Program" />
 	</Module>
 
-	<!--   - 完全混淆 -->
-	<Module file="$(InPath)\xNet.dll">
-		<!-- 这里放File1的混淆规则 -->
-	</Module>
+ 
  
 
 </Obfuscator>

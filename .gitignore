@@ -361,3 +361,14 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# ExpressTools runtime data & backups
+*.db
+*.db-wal
+*.db-shm
+*.bak
+config.ini
+logs/
+_backup_*/
+ExpressTools-win-x64.zip
+publish/

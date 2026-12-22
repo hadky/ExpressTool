@@ -13,14 +13,15 @@ using System.Xml.Linq;
 
 namespace xNet.Helper
 {
+    /// <summary>
+    /// 动态 JSON 对象类
+    /// </summary>
     public class DynamicJson : DynamicObject
     {
-        // public static methods
+        private readonly JsonType jsonType; // 存储 JSON 类型
+        private readonly XElement xml; // 存储 XML 元素
 
-        private readonly JsonType jsonType;
-        private readonly XElement xml;
-
-        /// <summary>create blank JSObject</summary>
+        /// <summary>创建空的动态 JSON 对象</summary>
         public DynamicJson()
         {
             xml = new XElement("root", CreateTypeAttr(JsonType.@object));
@@ -30,61 +31,53 @@ namespace xNet.Helper
         private DynamicJson(XElement element, JsonType type)
         {
             Debug.Assert(type == JsonType.array || type == JsonType.@object);
-
             xml = element;
             jsonType = type;
         }
 
-        public bool IsObject => jsonType == JsonType.@object;
+        public bool IsObject => jsonType == JsonType.@object; // 判断是否为对象
+        public bool IsArray => jsonType == JsonType.array; // 判断是否为数组
 
-        public bool IsArray => jsonType == JsonType.array;
-
-        /// <summary>from JsonSring to DynamicJson</summary>
+        /// <summary>从 JSON 字符串解析为动态 JSON</summary>
         public static dynamic Parse(string json)
         {
             return Parse(json, Encoding.Unicode);
         }
 
-        /// <summary>from JsonSring to DynamicJson</summary>
+        /// <summary>从 JSON 字符串解析为动态 JSON</summary>
         public static dynamic Parse(string json, Encoding encoding)
         {
-            using (
-                XmlDictionaryReader reader = JsonReaderWriterFactory.CreateJsonReader(encoding.GetBytes(json),
-                    XmlDictionaryReaderQuotas.Max))
+            using (XmlDictionaryReader reader = JsonReaderWriterFactory.CreateJsonReader(encoding.GetBytes(json), XmlDictionaryReaderQuotas.Max))
             {
                 return ToValue(XElement.Load(reader));
             }
         }
 
-        /// <summary>from JsonSringStream to DynamicJson</summary>
+        /// <summary>从 JSON 流解析为动态 JSON</summary>
         public static dynamic Parse(Stream stream)
         {
-            using (
-                XmlDictionaryReader reader = JsonReaderWriterFactory.CreateJsonReader(stream,
-                    XmlDictionaryReaderQuotas.Max))
+            using (XmlDictionaryReader reader = JsonReaderWriterFactory.CreateJsonReader(stream, XmlDictionaryReaderQuotas.Max))
             {
                 return ToValue(XElement.Load(reader));
             }
         }
 
-        /// <summary>from JsonSringStream to DynamicJson</summary>
+        /// <summary>从 JSON 流解析为动态 JSON</summary>
         public static dynamic Parse(Stream stream, Encoding encoding)
         {
-            using (
-                XmlDictionaryReader reader = JsonReaderWriterFactory.CreateJsonReader(stream, encoding,
-                    XmlDictionaryReaderQuotas.Max, _ => { }))
+            using (XmlDictionaryReader reader = JsonReaderWriterFactory.CreateJsonReader(stream, encoding, XmlDictionaryReaderQuotas.Max, _ => { }))
             {
                 return ToValue(XElement.Load(reader));
             }
         }
 
-        /// <summary>create JsonSring from primitive or IEnumerable or Object({public property name:property value})</summary>
+        /// <summary>将对象序列化为 JSON 字符串</summary>
         public static string Serialize(object obj)
         {
             return CreateJsonString(new XStreamingElement("root", CreateTypeAttr(GetJsonType(obj)), CreateJsonNode(obj)));
         }
 
-        // private static methods
+        // 私有静态方法
 
         private static dynamic ToValue(XElement element)
         {
@@ -175,8 +168,7 @@ namespace xNet.Helper
             return obj.GetType()
                 .GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 .Select(pi => new { pi.Name, Value = pi.GetValue(obj, null) })
-                .Select(
-                    a => new XStreamingElement(a.Name, CreateTypeAttr(GetJsonType(a.Value)), CreateJsonNode(a.Value)));
+                .Select(a => new XStreamingElement(a.Name, CreateTypeAttr(GetJsonType(a.Value)), CreateJsonNode(a.Value)));
         }
 
         private static string CreateJsonString(XStreamingElement element)
@@ -190,21 +182,21 @@ namespace xNet.Helper
             }
         }
 
-        // dynamic structure represents JavaScript Object/Array
+        // 动态结构表示 JavaScript 对象/数组
 
-        /// <summary>has property or not</summary>
+        /// <summary>检查属性是否存在</summary>
         public bool IsDefined(string name)
         {
             return IsObject && (xml.Element(name) != null);
         }
 
-        /// <summary>has property or not</summary>
+        /// <summary>检查属性是否存在</summary>
         public bool IsDefined(int index)
         {
             return IsArray && (xml.Elements().ElementAtOrDefault(index) != null);
         }
 
-        /// <summary>delete property</summary>
+        /// <summary>删除属性</summary>
         public bool Delete(string name)
         {
             XElement elem = xml.Element(name);
@@ -216,7 +208,7 @@ namespace xNet.Helper
             return false;
         }
 
-        /// <summary>delete property</summary>
+        /// <summary>删除属性</summary>
         public bool Delete(int index)
         {
             XElement elem = xml.Elements().ElementAtOrDefault(index);
@@ -228,7 +220,7 @@ namespace xNet.Helper
             return false;
         }
 
-        /// <summary>mapping to Array or Class by Public PropertyName</summary>
+        /// <summary>将 JSON 反序列化为指定类型</summary>
         public T Deserialize<T>()
         {
             return (T)Deserialize(typeof(T));
@@ -257,8 +249,7 @@ namespace xNet.Helper
                 .ToDictionary(pi => pi.Name, pi => pi);
             foreach (XElement item in xml.Elements())
             {
-                PropertyInfo propertyInfo;
-                if (!dict.TryGetValue(item.Name.LocalName, out propertyInfo)) continue;
+                if (!dict.TryGetValue(item.Name.LocalName, out PropertyInfo propertyInfo)) continue;
                 dynamic value = DeserializeValue(item, propertyInfo.PropertyType);
                 propertyInfo.SetValue(result, value, null);
             }
@@ -290,7 +281,7 @@ namespace xNet.Helper
             }
         }
 
-        // Delete
+        // 删除操作
         public override bool TryInvoke(InvokeBinder binder, object[] args, out object result)
         {
             result = (IsArray)
@@ -299,7 +290,7 @@ namespace xNet.Helper
             return true;
         }
 
-        // IsDefined, if has args then TryGetMember
+        // 检查是否定义，若有参数则尝试获取成员
         public override bool TryInvokeMember(InvokeMemberBinder binder, object[] args, out object result)
         {
             if (args.Length > 0)
@@ -312,15 +303,14 @@ namespace xNet.Helper
             return true;
         }
 
-        // Deserialize or foreach(IEnumerable)
+        // 反序列化或遍历 IEnumerable
         public override bool TryConvert(ConvertBinder binder, out object result)
         {
             if (binder.Type == typeof(IEnumerable) || binder.Type == typeof(object[]))
             {
                 IEnumerable<dynamic> ie = (IsArray)
                     ? xml.Elements().Select(x => ToValue(x))
-                    : xml.Elements()
-                        .Select(x => (dynamic)new KeyValuePair<string, object>(x.Name.LocalName, ToValue(x)));
+                    : xml.Elements().Select(x => (dynamic)new KeyValuePair<string, object>(x.Name.LocalName, ToValue(x)));
                 result = (binder.Type == typeof(object[])) ? ie.ToArray() : ie;
             }
             else
@@ -411,10 +401,10 @@ namespace xNet.Helper
                 : xml.Elements().Select(x => x.Name.LocalName);
         }
 
-        /// <summary>Serialize to JsonString</summary>
+        /// <summary>序列化为 JSON 字符串</summary>
         public override string ToString()
         {
-            // <foo type="null"></foo> is can't serialize. replace to <foo type="null" />
+            // 替换 <foo type="null"></foo> 为 <foo type="null" />
             foreach (XElement elem in xml.Descendants().Where(x => x.Attribute("type").Value == "null"))
             {
                 elem.RemoveNodes();

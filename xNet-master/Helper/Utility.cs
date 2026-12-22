@@ -12,10 +12,11 @@ using Newtonsoft.Json;
 using xNet.Extensions;
 using xNet.Logging;
 using xNet.Server;
+using xNet.xNet.Helper;
 
 namespace xNet.Helper
 {
-    public class Utility
+    public static class Utility
     {
         private const string //中国姓氏:
             CnlastNames =
@@ -728,6 +729,27 @@ namespace xNet.Helper
             {
                 return default(T);
             }
+        }
+
+
+        /// <summary>
+        /// 获取两个字符串之间的内容，如果找不到则返回空字符串
+        /// </summary>
+        public static string GetSubOrDefault(this string source, string start, string end)
+        {
+            if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(start) || string.IsNullOrEmpty(end))
+                return string.Empty;
+
+            int startIndex = source.IndexOf(start);
+            if (startIndex == -1)
+                return string.Empty;
+
+            startIndex += start.Length;
+            int endIndex = source.IndexOf(end, startIndex);
+            if (endIndex == -1)
+                return string.Empty;
+
+            return source.Substring(startIndex, endIndex - startIndex);
         }
 
 

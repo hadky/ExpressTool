@@ -1,105 +1,118 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace ExpressTools.ExcelFeeChecker
 {
-    
-    public class Express
+    public class Express : IEquatable<Express>
     {
-        // 快递公司名称
         public string 快递公司名称 { get; set; }
-        // Remark
         public string Remark { get; set; }
-        // 区域分组
         public string 区域分组 { get; set; }
-        // 省份
         public string 省份 { get; set; }
-        // 市
         public string 市 { get; set; }
-        // 特殊重量（可能是一个阈值，用于判断是否采用特殊费用计算）
 
-        //可设置区域限制（如偏远地区附加费）
-        //支持特殊时段费用调整（如节假日附加费）
-
-        // 添加资费生效日期
         public DateTime 生效日期 { get; set; } = DateTime.MinValue;
-
-        // 添加资费过期日期
         public DateTime 过期日期 { get; set; } = DateTime.MaxValue;
 
+        public List<区间费用> 区间费用 { get; set; } = new();
 
-        public decimal 特殊重量 { get; set; }
-        // 特殊重量费用（当重量小于等于特殊重量时使用此费用）
-        public decimal 特殊重量费用 { get; set; }
-        // 区间费用列表，包含不同重量区间对应的费用计算规则
-        public System.Collections.Generic.List<区间费用> 区间费用 { get; set; } = new System.Collections.Generic.List<区间费用>();
-
-        /// <summary>
-        /// 重写 GetHashCode 方法，手动计算哈希码
-        /// </summary>
-        /// <returns>生成的哈希码</returns>
         public override int GetHashCode()
         {
-            // 初始化哈希码为一个质数（常见起始值，可根据实际情况调整）
-            var hash = 17;
-
-            // 计算快递公司名称的哈希贡献
-            if (快递公司名称 != null)
-                // 乘以另一个质数（23 是常用的，用于混合哈希值），再加上当前字符串的哈希值
-                hash = hash * 23 + 快递公司名称.GetHashCode();
-
-            // 计算快递备注名的哈希贡献
-            if (Remark != null) hash = hash * 23 + Remark.GetHashCode();
-
-            // 计算省份的哈希贡献
-            if (省份 != null) hash = hash * 23 + 省份.GetHashCode();
-
-            // 计算市的哈希贡献
-            if (市 != null) hash = hash * 23 + 市.GetHashCode();
-
-            return hash;
+            return HashCode.Combine(
+                快递公司名称,
+                Remark,
+                省份,
+                市,
+                生效日期,
+                过期日期);
         }
 
-        /// <summary>
-        /// 重写 Equals 方法（与 GetHashCode 配合使用，保证对象相等性判断的正确性）
-        /// </summary>
-        /// <param name="obj">要比较的对象</param>
-        /// <returns>是否相等</returns>
-        public override bool Equals(object obj)
+        public override bool Equals(object obj) => Equals(obj as Express);
+
+        public bool Equals(Express other)
         {
-            // 如果是同一个对象引用，直接返回 true
-            if (ReferenceEquals(this, obj))
-            {
-                return true;
-            }
+            if (ReferenceEquals(this, other)) return true;
+            if (other is null) return false;
 
-            // 如果对象为 null 或者类型不匹配，返回 false
-            if (obj == null || GetType() != obj.GetType())
-            {
-                return false;
-            }
-
-            // 转换为 Express 类型进行属性比较
-            Express other = (Express)obj;
-
-            // 依次比较各个关键属性（这里假设这些属性决定对象是否相等）
-            return string.Equals(快递公司名称, other.快递公司名称) &&
-                   string.Equals(Remark, other.Remark) &&
-                   string.Equals(省份, other.省份) &&
-                   string.Equals(市, other.市);
+            return string.Equals(快递公司名称, other.快递公司名称, StringComparison.Ordinal) &&
+                   string.Equals(Remark, other.Remark, StringComparison.Ordinal) &&
+                   string.Equals(省份, other.省份, StringComparison.Ordinal) &&
+                   string.Equals(市, other.市, StringComparison.Ordinal) &&
+                   生效日期 == other.生效日期 &&
+                   过期日期 == other.过期日期;
         }
     }
 
     public class 区间费用
     {
-        // 重量区间（例如某个区间的上限值，重量小于等于此值时应用本区间规则）
+        [JsonPropertyName("maxWeight")]
         public decimal 重量区间 { get; set; }
-        // 首重重量（在本区间内首重的重量值）
+
+        [JsonPropertyName("firstWeight")]
         public decimal 首重重量 { get; set; }
-        // 首重费用（首重重量对应的费用）
+
+        [JsonPropertyName("firstFee")]
         public decimal 首重费用 { get; set; }
-        // 续重重量（每续重一份的重量值，用于计算续重次数）
+
+        [JsonPropertyName("additionalWeight")]
         public decimal 续重重量 { get; set; }
-        // 续重费用（每续重一份的费用）
+
+        [JsonPropertyName("additionalFee")]
         public decimal 续重费用 { get; set; }
+
+        public List<加收规则明细> 加收规则列表 { get; set; } = new();
+    }
+
+    /// <summary>
+    /// 重量区间加收规则
+    /// </summary>
+    public class 加收规则明细
+    {
+        [JsonPropertyName("Start")]
+        public decimal 起始重量 { get; set; }
+
+        [JsonPropertyName("End")]
+        public decimal? 结束重量 { get; set; }
+
+        [JsonPropertyName("Fee")]
+        public decimal 加收金额 { get; set; }
+
+        [JsonPropertyName("IsPerKg")]
+        public bool 按公斤加收 { get; set; }
+    }
+
+    /// <summary>
+    /// 结构化计费结果，确保金额与说明文字来自同一套计算逻辑
+    /// </summary>
+    public sealed class FeeCalculationResult
+    {
+        public bool IsValid { get; init; }
+        public decimal TotalFee { get; init; }
+        public decimal InputWeight { get; init; }
+        public decimal RoundedWeight { get; init; }
+        public decimal FirstWeight { get; init; }
+        public decimal FirstFee { get; init; }
+        public decimal ExtraWeight { get; init; }
+        public decimal ExtraStep { get; init; }
+        public decimal ExtraUnits { get; init; }
+        public decimal ExtraFee { get; init; }
+        public decimal AdditionalFee { get; init; }
+        public Express Rule { get; init; }
+        public string Description { get; init; }
+        public string ErrorMessage { get; init; }
+
+        public static FeeCalculationResult Invalid(decimal inputWeight, decimal fallbackFee, string message, Express rule = null)
+        {
+            return new FeeCalculationResult
+            {
+                IsValid = false,
+                InputWeight = inputWeight,
+                TotalFee = fallbackFee,
+                Rule = rule,
+                Description = message,
+                ErrorMessage = message
+            };
+        }
     }
 }

@@ -44,7 +44,8 @@ namespace xNet.Helper
             IEnumerable<string> values,
             StringComparison comparison = StringComparison.Ordinal)
         {
-            return source != null && values.Any(source.Contains);
+            if (source == null) return false;
+            return values.Any(value => source.IndexOf(value, comparison) >= 0);
         }
 
         /// <summary>
@@ -71,6 +72,8 @@ namespace xNet.Helper
         public static bool HasEmpty(params string[] values) =>
             values.Any(string.IsNullOrWhiteSpace);
 
+ 
+       
         /// <summary>
         /// 将数字转换为中文大写金额
         /// </summary>
@@ -159,8 +162,5 @@ namespace xNet.Helper
 
             return capResult;
         }
-
-
-
     }
 }

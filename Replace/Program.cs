@@ -1,64 +1,50 @@
 ﻿using System;
 using System.IO;
-using System.Reflection;
+using System.Text;
 using System.Windows.Forms;
-using Replace;
+using ExpressTools.helper;
+using OfficeOpenXml;
 
 namespace ExpressTools
 {
     internal static class Program
     {
         /// <summary>
-        ///     应用程序的主入口点。
+        /// 应用程序的主入口点。
         /// </summary>
         [STAThread]
         private static void Main()
         {
-            // 1. 检测系统架构 
-            var sqlitedllName = IntPtr.Size == 8 ? "sqlite3-x64.dll" : "sqlite3-x86.dll";
-            // 2. 提取 DLL
-            ExtractEmbeddedDll(sqlitedllName, "sqlite3.dll");
+            // 注册 GBK/GB2312 等旧版编码，用于 ExcelDataReader 读取 .xls
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-            // 5. 程序退出时清理 DLL（可选）
-            AppDomain.CurrentDomain.ProcessExit += (sender, e) =>
+            // 统一设置 EPPlus 许可上下文
+            ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
+
+            // 全局未处理异常捕获
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (_, e) =>
             {
-                try
-                {
-                    if (File.Exists("sqlite3.dll"))
-                        File.Delete("sqlite3.dll");
-                }
-                catch (Exception exception)
-                { 
-                }
-              
+                AppHelpers.AppendErrorLog("UI未处理异常", e.Exception);
+                MessageBox.Show($"程序遇到异常：{e.Exception.Message}\n详情已写入 logs 目录。", "错误",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
             };
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            {
+                if (e.ExceptionObject is Exception ex)
+                {
+                    AppHelpers.AppendErrorLog("后台未处理异常", ex);
+                }
+            };
+
+            // 加载或创建默认配置文件（固定基于程序目录，避免工作目录变更导致找不到配置）
+            var configPath = Path.Combine(AppContext.BaseDirectory, "config.ini");
+            Config.LoadOrCreateDefault(configPath);
+
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm()); //MainForm  AuthForm
-        }
-
-        private static void ExtractEmbeddedDll(string dllName, string filename)
-        {
-            var assembly = Assembly.GetExecutingAssembly();
-
-            // 列出所有嵌入式资源以确认名称
-            var resourceNames = assembly.GetManifestResourceNames();
-            foreach (var resource in resourceNames) Console.WriteLine(resource); // 输出所有资源名称
-
-            // 确保资源名称正确
-            var resourceName = $"{assembly.GetName().Name}.{dllName}"; // 根据命名规则构建资源名称
-
-            // 获取资源流
-            using var stream = assembly.GetManifestResourceStream(resourceName);
-            if (stream == null)
-                throw new FileNotFoundException($"DLL 资源未找到: {resourceName}");
-
-            // 使用固定的输出文件名称
-            var outputPath = Path.Combine(Directory.GetCurrentDirectory(), filename);
-
-            // 创建文件流并将资源流复制到目标文件
-            using var fileStream = new FileStream(outputPath, FileMode.Create);
-            stream.CopyTo(fileStream);
+            Application.Run(new MainForm());
         }
     }
 }

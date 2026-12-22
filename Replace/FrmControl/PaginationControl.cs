@@ -3,13 +3,13 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
+using ExpressTools.UI;
 
 namespace ExpressTools
 {
     [DesignerCategory("Code")]
     public sealed class PaginationControl : UserControl
     {
-        // 控件元素
         private Button btnFirst;
         private Button btnPrevious;
         private Label lblPageInfo;
@@ -21,14 +21,12 @@ namespace ExpressTools
         private Label lblTotalRecords;
         private ToolTip toolTip;
 
-        // 分页状态
         private int _currentPage = 1;
         private int _totalPages = 1;
-        private int _pageSize = 100;
+        private int _pageSize = 1000;
         private int _totalRecords;
         private bool _isSyncing;
 
-        // 事件
         public event Action<int> PageChanged;
         public event Action<int> PageSizeChanged;
 
@@ -42,46 +40,66 @@ namespace ExpressTools
         private void InitializeComponent()
         {
             SuspendLayout();
-            // 控件初始化
-            btnFirst = new Button { Text = "|<", Size = new Size(40, 20), Margin = new Padding(2) };
-            btnPrevious = new Button { Text = "<", Size = new Size(40, 20), Margin = new Padding(2) };
-            lblPageInfo = new Label { AutoSize = true, TextAlign = ContentAlignment.MiddleCenter, Margin = new Padding(5) };
-            btnNext = new Button { Text = ">", Size = new Size(40, 20), Margin = new Padding(2) };
-            btnLast = new Button { Text = ">|", Size = new Size(40, 20), Margin = new Padding(2) };
-            cmbPageSize = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Size = new Size(60, 20), Margin = new Padding(2) };
-            txtGoToPage = new TextBox { Size = new Size(40, 20), Margin = new Padding(2), TextAlign = HorizontalAlignment.Center };
-            btnGo = new Button { Text = "跳转", Size = new Size(60, 20), Margin = new Padding(2) };
-            lblTotalRecords = new Label { AutoSize = true, Margin = new Padding(5) };
+            BackColor = UiTheme.SubtleBg;
+            Height = 36;
 
-            // 页数选项
-            cmbPageSize.Items.AddRange(new object[] { 50, 100, 500, 1000, 10000 });
-            cmbPageSize.SelectedIndex = 1;
+            var topDivider = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 1,
+                BackColor = UiTheme.CardBorder
+            };
 
-            // 布局
+            btnFirst = new Button { Text = "|<", Size = new Size(34, 24), Margin = new Padding(0, 0, 4, 0) };
+            btnPrevious = new Button { Text = "<", Size = new Size(32, 24), Margin = new Padding(0, 0, 6, 0) };
+            lblPageInfo = new Label { Size = new Size(124, 24), Font = UiTheme.FontBody, ForeColor = UiTheme.TextBody, TextAlign = ContentAlignment.MiddleCenter, Margin = new Padding(0, 0, 6, 0) };
+            btnNext = new Button { Text = ">", Size = new Size(32, 24), Margin = new Padding(0, 0, 4, 0) };
+            btnLast = new Button { Text = ">|", Size = new Size(34, 24), Margin = new Padding(0, 0, 14, 0) };
+
+            UiTheme.StyleSecondaryButton(btnFirst, 24);
+            UiTheme.StyleSecondaryButton(btnPrevious, 24);
+            UiTheme.StyleSecondaryButton(btnNext, 24);
+            UiTheme.StyleSecondaryButton(btnLast, 24);
+
+            cmbPageSize = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 72, Margin = new Padding(4, 1, 14, 0) };
+            UiTheme.StyleComboBox(cmbPageSize);
+            cmbPageSize.Items.AddRange(new object[] { 50, 100, 500, 1000, 5000, 10000 });
+            cmbPageSize.SelectedIndex = 3;
+
+            txtGoToPage = new TextBox { Size = new Size(48, 24), Margin = new Padding(4, 1, 6, 0), TextAlign = HorizontalAlignment.Center };
+            UiTheme.StyleTextBox(txtGoToPage);
+
+            btnGo = new Button { Text = "跳转", Size = new Size(54, 24), Margin = new Padding(0, 0, 14, 0) };
+            UiTheme.StyleSecondaryButton(btnGo, 24);
+
+            lblTotalRecords = new Label { AutoSize = true, Font = UiTheme.FontSmall, ForeColor = UiTheme.TextMuted, Margin = new Padding(0, 5, 0, 0) };
+
             var flowLayout = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = false,
-                Padding = new Padding(5)
+                Padding = new Padding(10, 5, 10, 4),
+                BackColor = UiTheme.SubtleBg
             };
 
             flowLayout.Controls.AddRange(new Control[]
             {
                 btnFirst, btnPrevious, lblPageInfo, btnNext, btnLast,
-                new Label { Text = "每页:", AutoSize = true, Margin = new Padding(5) },
+                new Label { Text = "每页", AutoSize = true, Font = UiTheme.FontSmall, ForeColor = UiTheme.TextMuted, Margin = new Padding(0, 5, 0, 0) },
                 cmbPageSize,
-                new Label { Text = "跳至:", AutoSize = true, Margin = new Padding(10, 5, 0, 0) },
+                new Label { Text = "跳至", AutoSize = true, Font = UiTheme.FontSmall, ForeColor = UiTheme.TextMuted, Margin = new Padding(0, 5, 0, 0) },
                 txtGoToPage, btnGo, lblTotalRecords
             });
 
             Controls.Add(flowLayout);
+            Controls.Add(topDivider);
+            Margin = new Padding(0);
 
-            // 事件绑定
-            btnFirst.Click += (s, e) => GoToPage(1);
-            btnPrevious.Click += (s, e) => GoToPage(_currentPage - 1);
-            btnNext.Click += (s, e) => GoToPage(_currentPage + 1);
-            btnLast.Click += (s, e) => GoToPage(_totalPages);
+            btnFirst.Click += (_, _) => GoToPage(1);
+            btnPrevious.Click += (_, _) => GoToPage(_currentPage - 1);
+            btnNext.Click += (_, _) => GoToPage(_currentPage + 1);
+            btnLast.Click += (_, _) => GoToPage(_totalPages);
             btnGo.Click += BtnGo_Click;
             cmbPageSize.SelectedIndexChanged += CmbPageSize_SelectedIndexChanged;
             txtGoToPage.KeyPress += TxtGoToPage_KeyPress;
@@ -91,12 +109,7 @@ namespace ExpressTools
 
         private void InitializeToolTip()
         {
-            toolTip = new ToolTip
-            {
-                AutoPopDelay = 5000,
-                ShowAlways = true,
-                IsBalloon = true
-            };
+            toolTip = new ToolTip { AutoPopDelay = 5000, ShowAlways = true };
             toolTip.SetToolTip(btnFirst, "第一页");
             toolTip.SetToolTip(btnPrevious, "上一页");
             toolTip.SetToolTip(btnNext, "下一页");
@@ -104,14 +117,9 @@ namespace ExpressTools
             toolTip.SetToolTip(txtGoToPage, $"输入页码 (1-{_totalPages})");
         }
 
-        // 核心方法 ==============================================
-
-        /// <summary>
-        /// 安全跳转到指定页（会触发PageChanged事件）
-        /// </summary>
         public void GoToPage(int page)
         {
-            if (_isSyncing) return;
+            if (_isSyncing || _totalPages <= 0) return;
 
             page = Clamp(page, 1, _totalPages);
             if (_currentPage == page) return;
@@ -121,26 +129,26 @@ namespace ExpressTools
             PageChanged?.Invoke(page);
         }
 
-        /// <summary>
-        /// 设置分页信息（不触发事件）
-        /// </summary>
         public void SetPagingInfo(int totalRecords, bool keepCurrentPage = false)
         {
             _isSyncing = true;
             try
             {
-                _totalRecords = totalRecords;
-                _totalPages = CalculateTotalPages(totalRecords, _pageSize);
+                _totalRecords = Math.Max(0, totalRecords);
+                _totalPages = CalculateTotalPages(_totalRecords, _pageSize);
 
-                // 修复逻辑：明确处理无数据情况
                 if (_totalRecords == 0)
                 {
                     _currentPage = 0;
                     _totalPages = 0;
                 }
-                else if (  _currentPage > _totalPages)
+                else if (_currentPage <= 0 || (!keepCurrentPage && _currentPage > _totalPages))
                 {
-                    _currentPage = 1; // 有数据时总是重置到第1页
+                    _currentPage = 1;
+                }
+                else if (_currentPage > _totalPages)
+                {
+                    _currentPage = _totalPages;
                 }
 
                 UpdateControls();
@@ -152,70 +160,34 @@ namespace ExpressTools
             }
         }
 
-        /// <summary>
-        /// 静默设置当前页（不触发事件）
-        /// </summary>
-        public void SetCurrentPageSilent(int page)
-        {
-            // 处理无数据情况
-            if (_totalRecords <= 0)
-            {
-                _currentPage = 0;
-                return;
-            }
+        private static int Clamp(int value, int min, int max) => value < min ? min : value > max ? max : value;
 
-            // 确保总页数至少为1（即使只有0条记录也显示第1页）
-            int safeTotalPages = Math.Max(1, _totalPages);
-
-            // 动态调整最大页码（防止数据变化导致的越界）
-            int maxPage = Math.Max(1, Math.Min(safeTotalPages, _totalPages));
-            _currentPage = Clamp(page, 1, maxPage);
-
-            // 调试日志
-            Debug.WriteLine($"页码设置: 请求{page} 实际{_currentPage} 总页{safeTotalPages}");
-        }
-
-        private static int Clamp(int value, int min, int max)
-        {
-            return (value < min) ? min : (value > max) ? max : value;
-        }
-
-        // 辅助方法 ==============================================
-
-        private int CalculateTotalPages(int totalRecords, int pageSize)
-        {
-            return pageSize > 0 ? (int)Math.Ceiling((double)totalRecords / pageSize) : 0;
-        }
+        private static int CalculateTotalPages(int totalRecords, int pageSize) =>
+            pageSize > 0 ? (int)Math.Ceiling((double)totalRecords / pageSize) : 0;
 
         private void UpdateControls()
         {
-            lblPageInfo.Text = $"第 {_currentPage} 页 / 共 {_totalPages} 页";
-            lblTotalRecords.Text = $"共 {_totalRecords} 条";
+            lblPageInfo.Text = $"第 {_currentPage} / {_totalPages} 页";
+            lblTotalRecords.Text = $"共 {_totalRecords:N0} 条";
             txtGoToPage.Text = _currentPage.ToString();
 
             btnFirst.Enabled = _currentPage > 1;
             btnPrevious.Enabled = _currentPage > 1;
-            btnNext.Enabled = _currentPage < _totalPages;
-            btnLast.Enabled = _currentPage < _totalPages;
+            btnNext.Enabled = _currentPage > 0 && _currentPage < _totalPages;
+            btnLast.Enabled = _currentPage > 0 && _currentPage < _totalPages;
         }
 
         private void UpdateToolTips()
         {
-            toolTip.SetToolTip(txtGoToPage, $"输入页码 (1-{_totalPages})");
+            toolTip?.SetToolTip(txtGoToPage, $"输入页码 (1-{Math.Max(1, _totalPages)})");
         }
-
-        // 事件处理 ==============================================
 
         private void BtnGo_Click(object sender, EventArgs e)
         {
             if (int.TryParse(txtGoToPage.Text, out int page))
-            {
                 GoToPage(page);
-            }
             else
-            {
                 MessageBox.Show("请输入有效页码", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
         }
 
         private void CmbPageSize_SelectedIndexChanged(object sender, EventArgs e)
@@ -224,11 +196,7 @@ namespace ExpressTools
 
             _pageSize = (int)cmbPageSize.SelectedItem;
             _totalPages = CalculateTotalPages(_totalRecords, _pageSize);
-
-            if (_currentPage > _totalPages)
-            {
-                _currentPage = _totalPages;
-            }
+            _currentPage = _totalPages == 0 ? 0 : Math.Min(Math.Max(1, _currentPage), _totalPages);
 
             UpdateControls();
             PageSizeChanged?.Invoke(_pageSize);
@@ -237,33 +205,36 @@ namespace ExpressTools
         private void TxtGoToPage_KeyPress(object sender, KeyPressEventArgs e)
         {
             if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
-            {
                 e.Handled = true;
-            }
 
             if (e.KeyChar == (char)Keys.Enter)
-            {
                 BtnGo_Click(null, null);
-            }
         }
 
-        // 公共属性 ==============================================
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public int CurrentPage => _currentPage;
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public int PageSize
         {
             get => _pageSize;
-            set => _pageSize = value;
+            set => _pageSize = value > 0 ? value : 1000;
         }
 
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public int TotalPages => _totalPages;
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public int TotalRecords => _totalRecords;
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
-            {
                 toolTip?.Dispose();
-            }
             base.Dispose(disposing);
         }
     }

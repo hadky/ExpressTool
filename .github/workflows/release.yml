@@ -1,0 +1,43 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore 快递对比工具.sln
+
+      - name: Build Release
+        run: dotnet build 快递对比工具.sln -c Release --no-restore
+
+      - name: Run Tests
+        run: dotnet test 快递对比工具.sln -c Release --no-build --verbosity normal
+
+      - name: Publish win-x64 package
+        run: |
+          dotnet publish Replace\快递资费核算.csproj -c Release -r win-x64 --self-contained false -o publish\ExpressTools
+          Compress-Archive -Path publish\ExpressTools\* -DestinationPath ExpressTools-win-x64.zip -Force
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ExpressTools-win-x64.zip
+          generate_release_notes: true

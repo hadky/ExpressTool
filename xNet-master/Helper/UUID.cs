@@ -6,9 +6,11 @@ using xNet.Extensions;
 
 namespace xNet.Helper
 {
+    // ... using 和 namespace 保持不变 ...
+
     public class UUID
     {
-        private static Random rand = new Random();
+        private static readonly Random rand = new Random();
 
         public UUID(long mostSigBits, long leastSigBits)
         {
@@ -27,114 +29,93 @@ namespace xNet.Helper
             ulong msb = 0;
             ulong lsb = 0;
             for (int i = 0; i < 8; i++)
-                msb = (msb << 8) | (data[i] & 0xffu);
+                msb = (msb << 8) | data[i];
             for (int i = 8; i < 16; i++)
-                lsb = (lsb << 8) | (data[i] & 0xffu);
+                lsb = (lsb << 8) | data[i];
             this.MostSignificantBits = msb;
             this.LeastSignificantBits = lsb;
         }
 
+        // 生成标准的 UUID v4
         public static UUID RandomUUID()
         {
-            UUID tmp = new UUID(rand.NextLong(), rand.NextLong());
-            tmp.MostSignificantBits = (tmp.MostSignificantBits | 0x000000000000F000UL) & 0x0000000000004000UL;
-            tmp.LeastSignificantBits = (tmp.LeastSignificantBits | 0xC000000000000000UL) & 0x8000000000000000UL;
-            return tmp;
+            byte[] data = new byte[16];
+            rand.NextBytes(data);
+
+            // 设置 version 为 4
+            data[6] = (byte)((data[6] & 0x0F) | 0x40);
+            // 设置 variant 为 10xx
+            data[8] = (byte)((data[8] & 0x3F) | 0x80);
+
+            return new UUID(data);
         }
 
         public static UUID NameUUIDFromBytes(byte[] name)
         {
-            throw new NotImplementedException("NameUUIDFromBytes isnt implemented");
-            /* MD5 md = MD5.Create( );
-            byte[] md5Bytes = md.digest(name);
-            md5Bytes[6]  &= 0x0f;  // clear version
-            md5Bytes[6]  |= 0x30;  // set to version 3
-            md5Bytes[8]  &= 0x3f;  // clear variant
-            md5Bytes[8]  |= 0x80;  // set to IETF variant
-            return new UUID(md5Bytes); */
+            throw new NotImplementedException("NameUUIDFromBytes isn't implemented");
+            // 见你的注释
         }
 
-        public static UUID FromString(String name)
+        // 严格解析 UUID 字符串
+        public static UUID FromString(string name)
         {
-            var tmp = name.Replace("-", "");
+            var parts = name.Split('-');
+            if (parts.Length != 5)
+                throw new FormatException("Invalid UUID string");
 
-            return new UUID(long.Parse(tmp.Substring(0, 16), System.Globalization.NumberStyles.AllowHexSpecifier), long.Parse(tmp.Substring(16), System.Globalization.NumberStyles.AllowHexSpecifier));
+            ulong msb = (ulong.Parse(parts[0], System.Globalization.NumberStyles.HexNumber) << 32)
+                      | (ulong.Parse(parts[1], System.Globalization.NumberStyles.HexNumber) << 16)
+                      | ulong.Parse(parts[2], System.Globalization.NumberStyles.HexNumber);
+
+            ulong lsb = (ulong.Parse(parts[3], System.Globalization.NumberStyles.HexNumber) << 48)
+                      | ulong.Parse(parts[4], System.Globalization.NumberStyles.HexNumber);
+
+            return new UUID(msb, lsb);
         }
 
-        public ulong LeastSignificantBits
-        {
-            get;
-            private set;
-        }
+        public ulong LeastSignificantBits { get; private set; }
+        public ulong MostSignificantBits { get; private set; }
 
-        public ulong MostSignificantBits
-        {
-            get;
-            private set;
-        }
+        public int Version => (int)((MostSignificantBits >> 12) & 0xF);
 
-        public int Version
-        {
-            get
-            {
-                return (int)(MostSignificantBits >> 12 & 0xFL);
-            }
-        }
-
-        public int Variant
-        {
-            get
-            {
-                return (int)(LeastSignificantBits >> 62 & 0x3L);
-            }
-        }
+        public int Variant => (int)((LeastSignificantBits >> 62) & 0x3);
 
         public long GetTimestamp()
         {
-            if (Version != 1) throw new NotSupportedException("GetTimestamp() is only avalible for type 1 UUID (time-based)");
-
-            return (long)(this.MostSignificantBits >> 32 & 0xFFFFFFFFL);
+            if (Version != 1) throw new NotSupportedException("GetTimestamp() is only available for type 1 UUID (time-based)");
+            return (long)((this.MostSignificantBits >> 32) & 0xFFFFFFFFL);
         }
 
         public long GetClockSequence()
         {
             if (Version != 1)
-                throw new NotSupportedException("GetClockSequence() is only avalible for type 1 UUID (time-based)");
-
-            return (long)(LeastSignificantBits >> 48 & 0x3FFFL);
+                throw new NotSupportedException("GetClockSequence() is only available for type 1 UUID (time-based)");
+            return (long)((LeastSignificantBits >> 48) & 0x3FFFL);
         }
 
         public long GetNode()
         {
             if (Version != 1)
-                throw new NotSupportedException("GetNode() is only avalible for type 1 UUID (time-based)");
-
+                throw new NotSupportedException("GetNode() is only available for type 1 UUID (time-based)");
             return (long)(this.LeastSignificantBits & 0xFFFFFFFFFFFFL);
         }
 
-        public override String ToString()
+        public override string ToString()
         {
-            StringBuilder sb = new StringBuilder();
-
-            sb.AppendFormat("{0,8:X8}-", this.MostSignificantBits >> 32 & 0xFFFFFFFFL);
-            sb.AppendFormat("{0,4:X4}-", this.MostSignificantBits >> 16 & 0xFFFFL);
-            sb.AppendFormat("{0,4:X4}-", this.MostSignificantBits & 0xFFFFL);
-
-            sb.AppendFormat("{0,4:X4}-", this.LeastSignificantBits >> 48 & 0xFFFFL);
-            sb.AppendFormat("{0,12:X12}", this.LeastSignificantBits & 0xFFFFFFFFFFFFL);
-
-            return sb.ToString();
+            return string.Format("{0:X8}-{1:X4}-{2:X4}-{3:X4}-{4:X12}",
+                (MostSignificantBits >> 32) & 0xFFFFFFFF,
+                (MostSignificantBits >> 16) & 0xFFFF,
+                MostSignificantBits & 0xFFFF,
+                (LeastSignificantBits >> 48) & 0xFFFF,
+                LeastSignificantBits & 0xFFFFFFFFFFFF);
         }
 
         public override bool Equals(object obj)
         {
-            if (obj is UUID)
+            if (obj is UUID tmpObj)
             {
-                var tmpObj = (UUID)obj;
-                if (tmpObj.LeastSignificantBits == this.LeastSignificantBits & tmpObj.MostSignificantBits == this.MostSignificantBits)
-                {
-                    return true;
-                }
+                return tmpObj.LeastSignificantBits == this.LeastSignificantBits &&
+                       tmpObj.MostSignificantBits == this.MostSignificantBits;
             }
             return false;
         }
@@ -145,4 +126,16 @@ namespace xNet.Helper
             return ((int)(hilo >> 32)) ^ (int)hilo;
         }
     }
+
+    // 扩展方法：Random.NextLong()
+    public static class RandomExtensions
+    {
+        public static long NextLong(this Random rand)
+        {
+            byte[] buf = new byte[8];
+            rand.NextBytes(buf);
+            return BitConverter.ToInt64(buf, 0);
+        }
+    }
+
 }
