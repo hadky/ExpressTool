@@ -30,21 +30,27 @@ jobs:
       - name: Run Tests
         run: dotnet test 快递对比工具.sln -c Release --no-build --verbosity normal
 
-      - name: Publish Portable (self-contained win-x64)
+      - name: Publish Single-File Portable (self-contained win-x64)
         run: |
-          dotnet publish Replace\快递资费核算.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o publish\portable
-          Compress-Archive -Path publish\portable\* -DestinationPath ExpressTools-win-x64-portable.zip -Force
+          dotnet publish Replace\快递资费核算.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DebugSymbols=false `
+            -o publish\single
+          Copy-Item publish\single\ExpressTools.exe ExpressTools-win-x64-single.exe -Force
 
-      - name: Publish Lite (framework-dependent win-x64)
+      - name: Publish Single-File Lite (framework-dependent win-x64)
         run: |
-          dotnet publish Replace\快递资费核算.csproj -c Release -r win-x64 --self-contained false -o publish\lite
-          Compress-Archive -Path publish\lite\* -DestinationPath ExpressTools-win-x64-lite.zip -Force
+          dotnet publish Replace\快递资费核算.csproj -c Release -r win-x64 --self-contained false `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -o publish\lite-single
+          Copy-Item publish\lite-single\ExpressTools.exe ExpressTools-win-x64-lite-single.exe -Force
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            ExpressTools-win-x64-portable.zip
-            ExpressTools-win-x64-lite.zip
+            ExpressTools-win-x64-single.exe
+            ExpressTools-win-x64-lite-single.exe
           generate_release_notes: true

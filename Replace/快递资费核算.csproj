@@ -14,6 +14,8 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <StartupObject>ExpressTools.Program</StartupObject>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile Condition="'$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
@@ -30,11 +32,11 @@
 
   <ItemGroup>
     <Compile Remove="AuthCdkey.cs;AuthCdkey.Designer.cs" />
-    <None Remove="Obfuscar.xml;sqlite3-x64.dll;sqlite3-x86.dll;Express.png;快递资费核算.csproj.user" />
+    <None Remove="app.config;Obfuscar.xml;sqlite3-x64.dll;sqlite3-x86.dll;Express.png;快递资费核算.csproj.user" />
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="未命名-2.ico" />
+    <None Include="未命名-2.ico" />
   </ItemGroup>
 
   <ItemGroup>
