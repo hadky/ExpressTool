@@ -54,6 +54,7 @@ namespace ExpressTools.UI.Dialogs
 
         private TextBox _txtTestWeight;
         private Label _lblTestResult;
+        private Label _lblMultiPreview;
 
         /// <summary>
         /// 确认保存后生成的规则列表（新增模式下支持用 | 分隔多公司/多省批量生成）
@@ -82,8 +83,8 @@ namespace ExpressTools.UI.Dialogs
         {
             var roleWord = _isBranchRole ? "客户" : "快递/网点";
             Text = _isEditMode ? $"编辑资费规则（{roleWord}）" : $"新增资费规则（{roleWord}）";
-            ClientSize = new Size(780, 650);
-            MinimumSize = new Size(720, 580);
+            ClientSize = new Size(840, 700);
+            MinimumSize = new Size(760, 620);
             StartPosition = FormStartPosition.CenterParent;
             BackColor = UiTheme.PageBg;
             Font = UiTheme.FontBody;
@@ -95,15 +96,47 @@ namespace ExpressTools.UI.Dialogs
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 5,
-                Padding = new Padding(14, 12, 14, 12),
+                RowCount = 6,
+                Padding = new Padding(14, 10, 14, 10),
                 BackColor = UiTheme.PageBg
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 146)); // 基础信息
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 58));   // 分段资费区间
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 42));   // 加收规则
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));  // 实时试算预览
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));  // 确定/取消
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiTheme.Scale(this, 44)));   // 新手一键模板条
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiTheme.Scale(this, 148)));  // 基础信息
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 56));                         // 分段资费区间
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 44));                         // 加收规则
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiTheme.Scale(this, 74)));   // 双行实时试算预览
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiTheme.Scale(this, 46)));   // 确定/取消
+
+            // 0. 新手一键模板快捷条
+            var presetCard = UiTheme.CreateCardPanel(new Padding(12, 6, 12, 6), Color.FromArgb(239, 246, 255), Color.FromArgb(191, 219, 254));
+            presetCard.Dock = DockStyle.Fill;
+            presetCard.Margin = new Padding(0, 0, 0, 8);
+            var presetFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, BackColor = Color.Transparent, Padding = new Padding(0, 1, 0, 0) };
+            presetFlow.Controls.Add(new Label
+            {
+                Text = "新手一键套用模板：",
+                AutoSize = true,
+                Font = UiTheme.FontBodyBold,
+                ForeColor = UiTheme.Primary,
+                Margin = new Padding(0, 5, 8, 0)
+            });
+
+            void AddPresetBtn(string text, string key, string tip)
+            {
+                var btn = new Button { Text = text, AutoSize = true, Height = 26, Padding = new Padding(8, 0, 8, 0), Margin = new Padding(0, 0, 6, 0) };
+                UiTheme.StylePillButton(btn, false);
+                btn.Height = 26;
+                btn.Click += (_, _) => ApplyPreset(key);
+                var tt = new ToolTip();
+                tt.SetToolTip(btn, tip);
+                presetFlow.Controls.Add(btn);
+            }
+
+            AddPresetBtn("通票一口价+超重续重", "flat_plus_extra", "≤3kg固定2.5元，>3kg按每kg 0.8元续重");
+            AddPresetBtn("首重1kg+续重", "first1_extra1", "常见标准快递：首重1kg=3.5元，续重1kg=1.0元");
+            AddPresetBtn("半公斤步进", "half_kg", "首重1kg=4.0元，每0.5kg=1.2元");
+            AddPresetBtn("偏远+每kg加收", "remote_perkg", "新疆/西藏等：首重1kg=12元，续重1kg=6元，满3kg每kg加收2元");
+            presetCard.Controls.Add(presetFlow);
 
             // 1. 基础信息卡片
             var infoCard = UiTheme.CreateCardPanel(new Padding(14, 10, 14, 10));
@@ -135,12 +168,36 @@ namespace ExpressTools.UI.Dialogs
             foreach (var r in (existingRemarks ?? Enumerable.Empty<string>()).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().OrderBy(s => s))
                 _cmbRemark.Items.Add(r);
 
-            _cmbProvince = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(0, 5, 14, 5) };
+            var provPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = _isEditMode ? 1 : 2, Margin = new Padding(0, 3, 14, 3) };
+            provPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _cmbProvince = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(0, 2, 0, 2) };
             UiTheme.StyleComboBox(_cmbProvince);
             _cmbProvince.Items.Add("默认");
             foreach (var p in CityDict.ProvinceCityDict.Keys)
                 _cmbProvince.Items.Add(p);
             _cmbProvince.SelectedIndexChanged += (_, _) => PopulateCities(_cmbProvince.Text);
+            provPanel.Controls.Add(_cmbProvince, 0, 0);
+
+            if (!_isEditMode)
+            {
+                provPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
+                var cmbQuickRegion = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(4, 2, 0, 2) };
+                UiTheme.StyleComboBox(cmbQuickRegion);
+                cmbQuickRegion.Items.AddRange(new object[] { "快捷区域", "江浙沪", "华南", "偏远五省", "全国默认" });
+                cmbQuickRegion.SelectedIndex = 0;
+                cmbQuickRegion.SelectedIndexChanged += (_, _) =>
+                {
+                    switch (cmbQuickRegion.SelectedIndex)
+                    {
+                        case 1: _cmbProvince.Text = "江苏|浙江|上海"; break;
+                        case 2: _cmbProvince.Text = "广东|广西|福建|海南"; break;
+                        case 3: _cmbProvince.Text = "新疆|西藏|青海|宁夏|甘肃"; break;
+                        case 4: _cmbProvince.Text = "默认"; break;
+                    }
+                    cmbQuickRegion.SelectedIndex = 0;
+                };
+                provPanel.Controls.Add(cmbQuickRegion, 1, 0);
+            }
 
             _cmbCity = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, Margin = new Padding(0, 5, 0, 5) };
             UiTheme.StyleComboBox(_cmbCity);
@@ -167,7 +224,7 @@ namespace ExpressTools.UI.Dialogs
             infoGrid.Controls.Add(_cmbRemark, 3, 0);
 
             infoGrid.Controls.Add(MakeLabel("目的省份 *"), 0, 1);
-            infoGrid.Controls.Add(_cmbProvince, 1, 1);
+            infoGrid.Controls.Add(provPanel, 1, 1);
             infoGrid.Controls.Add(MakeLabel("城市(空=全省)"), 2, 1);
             infoGrid.Controls.Add(_cmbCity, 3, 1);
 
@@ -305,13 +362,17 @@ namespace ExpressTools.UI.Dialogs
             addCard.Controls.Add(_gridAdditional);
             addCard.Controls.Add(addHeader);
 
-            // 4. 实时试算预览栏
+            // 4. 双行实时试算预览栏（自定义重量拆解 + 多档常用重量速览）
             var previewCard = UiTheme.CreateCardPanel(new Padding(12, 6, 12, 6), UiTheme.SuccessBg, Color.FromArgb(187, 247, 208));
             previewCard.Dock = DockStyle.Fill;
             previewCard.Margin = new Padding(0, 0, 0, 8);
 
+            var previewLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            previewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 56));
+            previewLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
+
             var previewRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3 };
-            previewRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+            previewRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 122));
             previewRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
             previewRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
@@ -323,7 +384,7 @@ namespace ExpressTools.UI.Dialogs
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft
             }, 0, 0);
-            _txtTestWeight = new TextBox { Text = "2.5", Dock = DockStyle.Fill, Margin = new Padding(0, 8, 12, 8) };
+            _txtTestWeight = new TextBox { Text = "2.5", Dock = DockStyle.Fill, Margin = new Padding(0, 5, 12, 5) };
             UiTheme.StyleTextBox(_txtTestWeight);
             _txtTestWeight.TextChanged += (_, _) => RecalculatePreview();
             previewRow.Controls.Add(_txtTestWeight, 1, 0);
@@ -337,7 +398,19 @@ namespace ExpressTools.UI.Dialogs
                 TextAlign = ContentAlignment.MiddleLeft
             };
             previewRow.Controls.Add(_lblTestResult, 2, 0);
-            previewCard.Controls.Add(previewRow);
+
+            _lblMultiPreview = new Label
+            {
+                Text = "",
+                Font = UiTheme.FontSmall,
+                ForeColor = Color.FromArgb(21, 128, 61),
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+
+            previewLayout.Controls.Add(previewRow, 0, 0);
+            previewLayout.Controls.Add(_lblMultiPreview, 0, 1);
+            previewCard.Controls.Add(previewLayout);
 
             // 5. 底部确认按钮栏
             var footer = new FlowLayoutPanel
@@ -367,12 +440,45 @@ namespace ExpressTools.UI.Dialogs
             footer.Controls.Add(btnSave);
             footer.Controls.Add(lblBatchTip);
 
-            root.Controls.Add(infoCard, 0, 0);
-            root.Controls.Add(intervalCard, 0, 1);
-            root.Controls.Add(addCard, 0, 2);
-            root.Controls.Add(previewCard, 0, 3);
-            root.Controls.Add(footer, 0, 4);
+            root.Controls.Add(presetCard, 0, 0);
+            root.Controls.Add(infoCard, 0, 1);
+            root.Controls.Add(intervalCard, 0, 2);
+            root.Controls.Add(addCard, 0, 3);
+            root.Controls.Add(previewCard, 0, 4);
+            root.Controls.Add(footer, 0, 5);
             Controls.Add(root);
+        }
+
+        /// <summary>
+        /// 新手一键套用常见资费模板（可直接用于 UI 快捷按钮与单元测试）
+        /// </summary>
+        public void ApplyPreset(string presetKey)
+        {
+            _intervalRows.Clear();
+            _additionalRows.Clear();
+
+            switch (presetKey)
+            {
+                case "flat_plus_extra":
+                    _intervalRows.Add(new IntervalRow { MaxWeight = 3m, FirstWeight = 3m, FirstFee = 2.5m, ExtraWeight = 0m, ExtraFee = 0m });
+                    _intervalRows.Add(new IntervalRow { MaxWeight = 0m, FirstWeight = 3m, FirstFee = 2.5m, ExtraWeight = 1m, ExtraFee = 0.8m });
+                    break;
+                case "first1_extra1":
+                    _intervalRows.Add(new IntervalRow { MaxWeight = 0m, FirstWeight = 1m, FirstFee = 3.5m, ExtraWeight = 1m, ExtraFee = 1.0m });
+                    break;
+                case "half_kg":
+                    _intervalRows.Add(new IntervalRow { MaxWeight = 0m, FirstWeight = 1m, FirstFee = 4.0m, ExtraWeight = 0.5m, ExtraFee = 1.2m });
+                    break;
+                case "remote_perkg":
+                    _intervalRows.Add(new IntervalRow { MaxWeight = 0m, FirstWeight = 1m, FirstFee = 12.0m, ExtraWeight = 1m, ExtraFee = 6.0m });
+                    _additionalRows.Add(new AdditionalRow { StartWeight = 3m, EndWeightText = "", Fee = 2.0m, IsPerKg = true });
+                    break;
+                default:
+                    _intervalRows.Add(new IntervalRow { MaxWeight = 3m, FirstWeight = 1m, FirstFee = 5m, ExtraWeight = 1m, ExtraFee = 1.5m });
+                    break;
+            }
+
+            RecalculatePreview();
         }
 
         private static Label MakeLabel(string text)
@@ -532,6 +638,17 @@ namespace ExpressTools.UI.Dialogs
             }
 
             _lblTestResult.Text = $"预计总价：{res.TotalFee:0.##} 元  （计费重 {res.RoundedWeight:0.##}kg = 首重 {res.FirstFee:0.##} + 续重 {res.ExtraFee:0.##} + 加收 {res.AdditionalFee:0.##}）";
+
+            if (_lblMultiPreview != null)
+            {
+                var samples = new[] { 1m, 2m, 3m, 5m, 10m };
+                var parts = samples.Select(w =>
+                {
+                    var r = ExpressTool.CalculateDetailed(tempRule, w);
+                    return r.IsValid ? $"{w:0}kg={r.TotalFee:0.##}元" : $"{w:0}kg=超限";
+                });
+                _lblMultiPreview.Text = "常用重量速览：  " + string.Join("   |   ", parts);
+            }
         }
 
         private void BtnSave_Click(object sender, EventArgs e)

@@ -39,6 +39,18 @@ namespace ExpressTools
         }
         public static bool AutoBackupBeforeReconcile { get; set; } = true;
         public static bool AutoCheckUpdate { get; set; } = true;
+        public static string UpdateUrl { get; set; } = AppUpdateChecker.DefaultUpdateUrl;
+
+        // ===== 内部对账与低密度核算微调参数（持久化在 config.ini 的 [ReconcileParams] 段） =====
+        public static bool EnableLowDenseWeightCheck { get; set; } = true;
+        public static bool OnlyFlagOvercharge { get; set; } = true;
+        public static bool GenerateExcelSummarySheet { get; set; } = true;
+        public static decimal WeightDiffThresholdKg { get; set; } = 0.10m;
+        public static decimal LowDenseMinRatio { get; set; } = 0.10m;
+        public static int LowDenseMinSampleCount { get; set; } = 3;
+        public static int LowDenseExcludeMonthEndDays { get; set; } = 3;
+        public static decimal GramToKgThreshold { get; set; } = 100m;
+        public static List<string> SkipSheetKeywords { get; set; } = new() { "拦截", "批货", "退改件", "追责", "退改", "退货" };
 
         // 根据工作表类型判断字段
         public static Dictionary<string, List<string>> SheetTypeSignatures { get; set; } = new();
@@ -129,6 +141,17 @@ namespace ExpressTools
             DefaultCity = "广州";
             AutoBackupBeforeReconcile = true;
             AutoCheckUpdate = true;
+            UpdateUrl = AppUpdateChecker.DefaultUpdateUrl;
+
+            EnableLowDenseWeightCheck = true;
+            OnlyFlagOvercharge = true;
+            GenerateExcelSummarySheet = true;
+            WeightDiffThresholdKg = 0.10m;
+            LowDenseMinRatio = 0.10m;
+            LowDenseMinSampleCount = 3;
+            LowDenseExcludeMonthEndDays = 3;
+            GramToKgThreshold = 100m;
+            SkipSheetKeywords = new List<string> { "拦截", "批货", "退改件", "追责", "退改", "退货" };
 
             SheetTypeSignatures = new Dictionary<string, List<string>>
             {
@@ -292,6 +315,35 @@ namespace ExpressTools
                     AutoBackupBeforeReconcile = abVal;
                 if (appSection.TryGetValue("AutoCheckUpdate", out var acu) && bool.TryParse(acu, out var acuVal))
                     AutoCheckUpdate = acuVal;
+                if (appSection.TryGetValue("UpdateUrl", out var uUrl) && !string.IsNullOrWhiteSpace(uUrl))
+                    UpdateUrl = uUrl.Trim();
+            }
+
+            if (data.TryGetValue("ReconcileParams", out var rpSection))
+            {
+                if (rpSection.TryGetValue("EnableLowDenseWeightCheck", out var eld) && bool.TryParse(eld, out var eldVal))
+                    EnableLowDenseWeightCheck = eldVal;
+                if (rpSection.TryGetValue("OnlyFlagOvercharge", out var ofo) && bool.TryParse(ofo, out var ofoVal))
+                    OnlyFlagOvercharge = ofoVal;
+                if (rpSection.TryGetValue("GenerateExcelSummarySheet", out var ges) && bool.TryParse(ges, out var gesVal))
+                    GenerateExcelSummarySheet = gesVal;
+                if (rpSection.TryGetValue("WeightDiffThresholdKg", out var wdt) &&
+                    decimal.TryParse(wdt, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var wdtVal) && wdtVal >= 0m)
+                    WeightDiffThresholdKg = wdtVal;
+                if (rpSection.TryGetValue("LowDenseMinRatio", out var ldr) &&
+                    decimal.TryParse(ldr, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var ldrVal) && ldrVal >= 0.01m && ldrVal <= 1m)
+                    LowDenseMinRatio = ldrVal;
+                if (rpSection.TryGetValue("LowDenseMinSampleCount", out var lds) &&
+                    int.TryParse(lds, out var ldsVal) && ldsVal >= 1)
+                    LowDenseMinSampleCount = ldsVal;
+                if (rpSection.TryGetValue("LowDenseExcludeMonthEndDays", out var lde) &&
+                    int.TryParse(lde, out var ldeVal) && ldeVal >= 0 && ldeVal <= 15)
+                    LowDenseExcludeMonthEndDays = ldeVal;
+                if (rpSection.TryGetValue("GramToKgThreshold", out var gkt) &&
+                    decimal.TryParse(gkt, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var gktVal) && gktVal >= 0m)
+                    GramToKgThreshold = gktVal;
+                if (rpSection.TryGetValue("SkipSheetKeywords", out var ssk))
+                    SkipSheetKeywords = SplitCommaList(ssk);
             }
 
             if (data.TryGetValue("SheetTypeSignatures", out var sigSection) && sigSection.Count > 0)
@@ -353,7 +405,20 @@ namespace ExpressTools
                     ["DefaultCity"] = DefaultCity ?? "广州",
                     ["DefaultIsBranchMode"] = DefaultIsBranchMode.ToString(),
                     ["AutoBackupBeforeReconcile"] = AutoBackupBeforeReconcile.ToString(),
-                    ["AutoCheckUpdate"] = AutoCheckUpdate.ToString()
+                    ["AutoCheckUpdate"] = AutoCheckUpdate.ToString(),
+                    ["UpdateUrl"] = UpdateUrl ?? AppUpdateChecker.DefaultUpdateUrl
+                },
+                ["ReconcileParams"] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["EnableLowDenseWeightCheck"] = EnableLowDenseWeightCheck.ToString(),
+                    ["OnlyFlagOvercharge"] = OnlyFlagOvercharge.ToString(),
+                    ["GenerateExcelSummarySheet"] = GenerateExcelSummarySheet.ToString(),
+                    ["WeightDiffThresholdKg"] = WeightDiffThresholdKg.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["LowDenseMinRatio"] = LowDenseMinRatio.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["LowDenseMinSampleCount"] = LowDenseMinSampleCount.ToString(),
+                    ["LowDenseExcludeMonthEndDays"] = LowDenseExcludeMonthEndDays.ToString(),
+                    ["GramToKgThreshold"] = GramToKgThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["SkipSheetKeywords"] = string.Join(",", SkipSheetKeywords ?? new List<string>())
                 },
                 ["SheetTypeSignatures"] = SheetTypeSignatures.ToDictionary(
                     kv => kv.Key,

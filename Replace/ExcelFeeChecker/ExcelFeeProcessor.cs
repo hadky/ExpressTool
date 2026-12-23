@@ -23,10 +23,18 @@ namespace ExpressTools.ExcelFeeChecker
         private readonly ShouldCancelDelegate _shouldCancel;
         private readonly ExpressDatabase _db;
 
-        private static readonly string[] SkipSheetKeywords = { "拦截", "批货", "退改件", "追责", "退改", "退货", "核对分析报表" };
         private static readonly string[] SkipHeaderKeywords = { "逆向目的地", "退改", "拦截" };
         private static readonly string[] StandardResultHeaders = { "核对重量", "核对价格", "差价", "提示", "运算方法" };
         private static readonly string[] BranchResultHeaders = { "计费重量", "账单价格", "运算方法" };
+
+        private static bool ShouldSkipSheet(string sheetName)
+        {
+            if (string.IsNullOrEmpty(sheetName)) return false;
+            if (sheetName.Contains("核对分析报表", StringComparison.Ordinal)) return true;
+            var keywords = Config.SkipSheetKeywords;
+            if (keywords == null || keywords.Count == 0) return false;
+            return keywords.Any(k => !string.IsNullOrWhiteSpace(k) && sheetName.Contains(k.Trim(), StringComparison.Ordinal));
+        }
 
         public ExcelFeeProcessor(
             ExpressDatabase db,
@@ -157,7 +165,7 @@ namespace ExpressTools.ExcelFeeChecker
 
                     _logMessage($"处理工作表: {sheet.Name}");
 
-                    if (SkipSheetKeywords.Any(target => sheet.Name.Contains(target, StringComparison.Ordinal)))
+                    if (ShouldSkipSheet(sheet.Name))
                     {
                         _logMessage($"跳过退货/报表工作表: {sheet.Name}");
                         continue;
@@ -172,8 +180,9 @@ namespace ExpressTools.ExcelFeeChecker
                 if (modified)
                 {
                     fileReport.ProcessedFiles = 1;
-                    // 在工作簿首位自动生成/刷新「核对分析报表」（含超链接、KPI 与观点）
-                    Eppplushelpr.WriteReconcileSummarySheet(package, fileReport, isBranch);
+                    // 按配置决定是否在工作簿首位自动生成/刷新「核对分析报表」
+                    if (Config.GenerateExcelSummarySheet)
+                        Eppplushelpr.WriteReconcileSummarySheet(package, fileReport, isBranch);
 
                     if (!string.IsNullOrEmpty(backupDir))
                     {
@@ -541,7 +550,8 @@ namespace ExpressTools.ExcelFeeChecker
             {
                 kdInfo = existing;
                 kdInfo.BranchName = 结算对象;
-                (预计重量, msg) = GetCachedLowDenseWeight(kdInfo, lowDenseCache);
+                if (Config.EnableLowDenseWeightCheck)
+                    (预计重量, msg) = GetCachedLowDenseWeight(kdInfo, lowDenseCache);
 
                 if (string.IsNullOrEmpty(kdInfo.ToCity) || string.IsNullOrEmpty(kdInfo.ToProvince))
                 {
@@ -613,7 +623,7 @@ namespace ExpressTools.ExcelFeeChecker
                     {
                         提示 = string.IsNullOrEmpty(提示) ? msg : $"{提示}{msg}";
                     }
-                    else
+                    else if (Config.OnlyFlagOvercharge)
                     {
                         提示 = string.Empty;
                         运算方法 = string.Empty;
@@ -727,7 +737,8 @@ namespace ExpressTools.ExcelFeeChecker
             if (kdInfo == null)
                 return "未找到快递记录";
 
-            if (Math.Abs(finalWeight - billWeight) > 0.1m)
+            var threshold = Config.WeightDiffThresholdKg >= 0m ? Config.WeightDiffThresholdKg : 0.1m;
+            if (Math.Abs(finalWeight - billWeight) > threshold)
                 return $"重量差异\t实际重量:{finalWeight}kg vs 账单重量:{billWeight}kg \r\n";
 
             if (priceDiff != 0)

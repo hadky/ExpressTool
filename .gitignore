@@ -371,4 +371,6 @@ config.ini
 logs/
 _backup_*/
 ExpressTools-win-x64.zip
+ExpressTools-win-x64-*.zip
 publish/
+dist/

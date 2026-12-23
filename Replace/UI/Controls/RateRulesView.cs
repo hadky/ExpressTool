@@ -63,6 +63,19 @@ namespace ExpressTools.UI.Controls
         private ComboBox _cmbDefaultCity;
         private CheckBox _chkAutoBackup;
         private CheckBox _chkAutoCheckUpdate;
+        private TextBox _txtUpdateUrl;
+
+        // 内部对账微调参数控件
+        private CheckBox _chkEnableLowDense;
+        private CheckBox _chkOnlyFlagOvercharge;
+        private CheckBox _chkGenerateSummarySheet;
+        private NumericUpDown _numWeightDiffThreshold;
+        private NumericUpDown _numLowDenseMinRatio;
+        private NumericUpDown _numLowDenseMinSample;
+        private NumericUpDown _numExcludeMonthEndDays;
+        private NumericUpDown _numGramToKgThreshold;
+        private TextBox _txtSkipSheetKeywords;
+
         private DataGridView _gridFieldMapping;
         private BindingList<FieldMappingRow> _mappingRows = new();
 
@@ -347,10 +360,18 @@ namespace ExpressTools.UI.Controls
             tableCard.Controls.Add(_gridRules);
             tableCard.Controls.Add(filterBar);
 
-            var rulesSpacer = new Panel { Dock = DockStyle.Top, Height = 10, BackColor = UiTheme.PageBg };
+            var beginnerBanner = UiTheme.CreateBanner(
+                "新手 3 步维护资费：① 点「＋ 新增规则」（内置 4 套常见模板+一键填省份+多档试算）  →  ② 可双击任意行立即试算验证  →  ③ 改完点右上绿色「保存到 Excel」写入文件",
+                Color.FromArgb(239, 246, 255), UiTheme.Primary, Color.FromArgb(30, 58, 138), 32);
+            UiTheme.ApplyDpiHeight(beginnerBanner, 32);
+
+            var rulesSpacer = new Panel { Dock = DockStyle.Top, Height = 8, BackColor = UiTheme.PageBg };
+            var rulesSpacerTop = new Panel { Dock = DockStyle.Top, Height = 8, BackColor = UiTheme.PageBg };
             layout.Controls.Add(tableCard);
             layout.Controls.Add(rulesSpacer);
             layout.Controls.Add(actionCard);
+            layout.Controls.Add(rulesSpacerTop);
+            layout.Controls.Add(beginnerBanner);
             page.Controls.Add(layout);
         }
 
@@ -554,144 +575,7 @@ namespace ExpressTools.UI.Controls
                 BackColor = UiTheme.PageBg
             };
 
-            var prefCard = UiTheme.CreateCardPanel(new Padding(16, 10, 16, 10));
-            prefCard.Dock = DockStyle.Top;
-            UiTheme.ApplyDpiHeight(prefCard, 198);
-
-            var lblPrefTitle = new Label
-            {
-                Text = "常规偏好与使用身份",
-                Font = UiTheme.FontCardTitle,
-                ForeColor = UiTheme.TextPrimary,
-                Dock = DockStyle.Top,
-                TextAlign = ContentAlignment.MiddleLeft
-            };
-            UiTheme.ApplyDpiHeight(lblPrefTitle, 28);
-
-            var roleRow = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                WrapContents = false,
-                Padding = new Padding(0, 3, 0, 0)
-            };
-            UiTheme.ApplyDpiHeight(roleRow, 36);
-            roleRow.Controls.Add(new Label { Text = "默认使用身份：", Font = UiTheme.FontBodyBold, ForeColor = UiTheme.TextBody, AutoSize = true, Margin = new Padding(0, 5, 6, 0) });
-            _cmbUsageRole = new ComboBox { Width = 280, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 1, 20, 0) };
-            UiTheme.StyleComboBox(_cmbUsageRole);
-            _cmbUsageRole.Items.Add("客户核对端（核对快递账单，输出 5 列）");
-            _cmbUsageRole.Items.Add("网点结算端（按客户算价，输出 3 列）");
-            roleRow.Controls.Add(_cmbUsageRole);
-
-            var destRow = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                WrapContents = false,
-                Padding = new Padding(0, 3, 0, 0)
-            };
-            UiTheme.ApplyDpiHeight(destRow, 36);
-            destRow.Controls.Add(new Label { Text = "默认试算省份：", Font = UiTheme.FontBody, ForeColor = UiTheme.TextBody, AutoSize = true, Margin = new Padding(0, 5, 4, 0) });
-
-            _cmbDefaultProvince = new ComboBox { Width = 110, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 1, 16, 0) };
-            UiTheme.StyleComboBox(_cmbDefaultProvince);
-            foreach (var p in CityDict.ProvinceCityDict.Keys)
-                _cmbDefaultProvince.Items.Add(p);
-            _cmbDefaultProvince.SelectedIndexChanged += (_, _) => PopulateDefaultCities(_cmbDefaultProvince.Text);
-            destRow.Controls.Add(_cmbDefaultProvince);
-
-            destRow.Controls.Add(new Label { Text = "默认试算城市：", Font = UiTheme.FontBody, ForeColor = UiTheme.TextBody, AutoSize = true, Margin = new Padding(0, 5, 4, 0) });
-            _cmbDefaultCity = new ComboBox { Width = 150, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 1, 20, 0) };
-            UiTheme.StyleComboBox(_cmbDefaultCity);
-            destRow.Controls.Add(_cmbDefaultCity);
-
-            // 老数据库切换行
-            var dbRow = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                WrapContents = false,
-                Padding = new Padding(0, 3, 0, 0)
-            };
-            UiTheme.ApplyDpiHeight(dbRow, 38);
-            dbRow.Controls.Add(new Label { Text = "当前数据库文件：", Font = UiTheme.FontBodyBold, ForeColor = UiTheme.TextBody, AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
-            var btnSwitchDb = new Button { Text = "切换/加载老数据库(.db)...", Width = 182, Height = 28, Margin = new Padding(0, 1, 12, 0) };
-            UiTheme.StyleSecondaryButton(btnSwitchDb, 28);
-            btnSwitchDb.Click += BtnSwitchDatabase_Click;
-            dbRow.Controls.Add(btnSwitchDb);
-            _lblDatabasePath = new Label
-            {
-                Text = Config.GetResolvedDatabasePath(),
-                Font = UiTheme.FontSmall,
-                ForeColor = UiTheme.TextMuted,
-                AutoSize = true,
-                Margin = new Padding(0, 7, 0, 0)
-            };
-            dbRow.Controls.Add(_lblDatabasePath);
-
-            var optsRow = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                WrapContents = false,
-                Padding = new Padding(0, 4, 0, 0)
-            };
-            UiTheme.ApplyDpiHeight(optsRow, 34);
-            _chkAutoBackup = new CheckBox
-            {
-                Text = "批量核对前自动备份原文件（推荐）",
-                AutoSize = true,
-                Font = UiTheme.FontBody,
-                ForeColor = UiTheme.TextPrimary,
-                Margin = new Padding(0, 2, 24, 0),
-                Cursor = Cursors.Hand
-            };
-            _chkAutoCheckUpdate = new CheckBox
-            {
-                Text = "启动时自动检查新版本",
-                AutoSize = true,
-                Font = UiTheme.FontBody,
-                ForeColor = UiTheme.TextBody,
-                Margin = new Padding(0, 2, 0, 0),
-                Cursor = Cursors.Hand
-            };
-            optsRow.Controls.AddRange(new Control[] { _chkAutoBackup, _chkAutoCheckUpdate });
-
-            prefCard.Controls.Add(optsRow);
-            prefCard.Controls.Add(dbRow);
-            prefCard.Controls.Add(destRow);
-            prefCard.Controls.Add(roleRow);
-            prefCard.Controls.Add(lblPrefTitle);
-
-            // 表头别名映射卡片
-            var mapCard = UiTheme.CreateCardPanel(new Padding(14, 10, 14, 10));
-            mapCard.Dock = DockStyle.Fill;
-
-            var mapHeader = new Label
-            {
-                Text = "账单表头别名映射（可直接双击单元格修改，多个别名用英文逗号 , 分隔；已修复防抢占精确匹配）",
-                Font = UiTheme.FontCardTitle,
-                ForeColor = UiTheme.TextPrimary,
-                Dock = DockStyle.Top,
-                Height = 28
-            };
-
-            _gridFieldMapping = new DataGridView
-            {
-                Dock = DockStyle.Fill,
-                AutoGenerateColumns = false,
-                ReadOnly = false,
-                EditMode = DataGridViewEditMode.EditOnEnter
-            };
-            UiTheme.StyleModernGrid(_gridFieldMapping, 30, fullRowSelect: false);
-            _gridFieldMapping.ReadOnly = false;
-            _gridFieldMapping.Columns.AddRange(
-                new DataGridViewTextBoxColumn { HeaderText = "字段标识", DataPropertyName = "FieldName", Width = 156, ReadOnly = true },
-                new DataGridViewTextBoxColumn { HeaderText = "中文说明", DataPropertyName = "DisplayName", Width = 152, ReadOnly = true },
-                new DataGridViewTextBoxColumn { HeaderText = "可识别表头别名（逗号分隔）", DataPropertyName = "AliasesText", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill },
-                new DataGridViewCheckBoxColumn { HeaderText = "必填", DataPropertyName = "IsRequired", Width = 64 },
-                new DataGridViewCheckBoxColumn { HeaderText = "重量列", DataPropertyName = "IsWeight", Width = 72 }
-            );
-
-            mapCard.Controls.Add(_gridFieldMapping);
-            mapCard.Controls.Add(mapHeader);
-
+            // 底部统一操作栏
             var footerBar = new FlowLayoutPanel
             {
                 Dock = DockStyle.Bottom,
@@ -723,11 +607,238 @@ namespace ExpressTools.UI.Controls
 
             footerBar.Controls.AddRange(new Control[] { btnSave, btnReset, btnOpenIni, btnOpenDir, btnCheckUpdate });
 
-            var settingsSpacer = new Panel { Dock = DockStyle.Top, Height = 10, BackColor = UiTheme.PageBg };
-            layout.Controls.Add(mapCard);
+            // 二级子页签：清晰隔离「常规与对账微调参数」和「账单表头别名映射」
+            var subTabs = new TabControl
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.FontBody,
+                Padding = new Point(12, 4)
+            };
+
+            var subPref = new TabPage("常规偏好与对账参数微调") { BackColor = UiTheme.PageBg, Padding = new Padding(4, 8, 4, 4), AutoScroll = true };
+            var subMap = new TabPage("账单表头别名映射") { BackColor = UiTheme.PageBg, Padding = new Padding(4, 8, 4, 4) };
+
+            // === 子页签 A：常规偏好 ===
+            var prefCard = UiTheme.CreateCardPanel(new Padding(16, 10, 16, 10));
+            prefCard.Dock = DockStyle.Top;
+            UiTheme.ApplyDpiHeight(prefCard, 210);
+
+            var lblPrefTitle = new Label
+            {
+                Text = "常规偏好、数据库与更新源",
+                Font = UiTheme.FontCardTitle,
+                ForeColor = UiTheme.TextPrimary,
+                Dock = DockStyle.Top,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            UiTheme.ApplyDpiHeight(lblPrefTitle, 26);
+
+            var roleRow = new FlowLayoutPanel { Dock = DockStyle.Top, WrapContents = false, Padding = new Padding(0, 2, 0, 0) };
+            UiTheme.ApplyDpiHeight(roleRow, 34);
+            roleRow.Controls.Add(new Label { Text = "默认使用身份：", Font = UiTheme.FontBodyBold, ForeColor = UiTheme.TextBody, AutoSize = true, Margin = new Padding(0, 5, 6, 0) });
+            _cmbUsageRole = new ComboBox { Width = 280, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 1, 20, 0) };
+            UiTheme.StyleComboBox(_cmbUsageRole);
+            _cmbUsageRole.Items.Add("客户核对端（核对快递账单，输出 5 列）");
+            _cmbUsageRole.Items.Add("网点结算端（按客户算价，输出 3 列）");
+            roleRow.Controls.Add(_cmbUsageRole);
+
+            var destRow = new FlowLayoutPanel { Dock = DockStyle.Top, WrapContents = false, Padding = new Padding(0, 2, 0, 0) };
+            UiTheme.ApplyDpiHeight(destRow, 34);
+            destRow.Controls.Add(new Label { Text = "默认试算省份：", Font = UiTheme.FontBody, ForeColor = UiTheme.TextBody, AutoSize = true, Margin = new Padding(0, 5, 4, 0) });
+            _cmbDefaultProvince = new ComboBox { Width = 110, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 1, 16, 0) };
+            UiTheme.StyleComboBox(_cmbDefaultProvince);
+            foreach (var p in CityDict.ProvinceCityDict.Keys)
+                _cmbDefaultProvince.Items.Add(p);
+            _cmbDefaultProvince.SelectedIndexChanged += (_, _) => PopulateDefaultCities(_cmbDefaultProvince.Text);
+            destRow.Controls.Add(_cmbDefaultProvince);
+
+            destRow.Controls.Add(new Label { Text = "默认试算城市：", Font = UiTheme.FontBody, ForeColor = UiTheme.TextBody, AutoSize = true, Margin = new Padding(0, 5, 4, 0) });
+            _cmbDefaultCity = new ComboBox { Width = 140, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 1, 16, 0) };
+            UiTheme.StyleComboBox(_cmbDefaultCity);
+            destRow.Controls.Add(_cmbDefaultCity);
+
+            var dbRow = new FlowLayoutPanel { Dock = DockStyle.Top, WrapContents = false, Padding = new Padding(0, 2, 0, 0) };
+            UiTheme.ApplyDpiHeight(dbRow, 34);
+            dbRow.Controls.Add(new Label { Text = "当前数据库文件：", Font = UiTheme.FontBodyBold, ForeColor = UiTheme.TextBody, AutoSize = true, Margin = new Padding(0, 5, 4, 0) });
+            var btnSwitchDb = new Button { Text = "切换/加载老数据库(.db)...", Width = 180, Height = 26, Margin = new Padding(0, 1, 12, 0) };
+            UiTheme.StyleSecondaryButton(btnSwitchDb, 26);
+            btnSwitchDb.Click += BtnSwitchDatabase_Click;
+            dbRow.Controls.Add(btnSwitchDb);
+            _lblDatabasePath = new Label
+            {
+                Text = Config.GetResolvedDatabasePath(),
+                Font = UiTheme.FontSmall,
+                ForeColor = UiTheme.TextMuted,
+                AutoSize = true,
+                Margin = new Padding(0, 6, 0, 0)
+            };
+            dbRow.Controls.Add(_lblDatabasePath);
+
+            var updateRow = new FlowLayoutPanel { Dock = DockStyle.Top, WrapContents = false, Padding = new Padding(0, 2, 0, 0) };
+            UiTheme.ApplyDpiHeight(updateRow, 32);
+            updateRow.Controls.Add(new Label { Text = "更新源地址：", Font = UiTheme.FontBody, ForeColor = UiTheme.TextBody, AutoSize = true, Margin = new Padding(0, 5, 4, 0) });
+            _txtUpdateUrl = new TextBox { Width = 460, PlaceholderText = ExpressTools.helper.AppUpdateChecker.DefaultUpdateUrl, Margin = new Padding(0, 2, 0, 0) };
+            UiTheme.StyleTextBox(_txtUpdateUrl);
+            updateRow.Controls.Add(_txtUpdateUrl);
+
+            var optsRow = new FlowLayoutPanel { Dock = DockStyle.Top, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
+            UiTheme.ApplyDpiHeight(optsRow, 30);
+            _chkAutoBackup = new CheckBox
+            {
+                Text = "批量核对前自动备份原文件（推荐）",
+                AutoSize = true,
+                Font = UiTheme.FontBody,
+                ForeColor = UiTheme.TextPrimary,
+                Margin = new Padding(0, 2, 24, 0),
+                Cursor = Cursors.Hand
+            };
+            _chkAutoCheckUpdate = new CheckBox
+            {
+                Text = "启动时自动检查 GitHub 新版本",
+                AutoSize = true,
+                Font = UiTheme.FontBody,
+                ForeColor = UiTheme.TextBody,
+                Margin = new Padding(0, 2, 0, 0),
+                Cursor = Cursors.Hand
+            };
+            optsRow.Controls.AddRange(new Control[] { _chkAutoBackup, _chkAutoCheckUpdate });
+
+            prefCard.Controls.Add(optsRow);
+            prefCard.Controls.Add(updateRow);
+            prefCard.Controls.Add(dbRow);
+            prefCard.Controls.Add(destRow);
+            prefCard.Controls.Add(roleRow);
+            prefCard.Controls.Add(lblPrefTitle);
+
+            // === 子页签 A 下半卡片：内部对账与低密度核算参数微调 ===
+            var paramsCard = UiTheme.CreateCardPanel(new Padding(16, 10, 16, 12));
+            paramsCard.Dock = DockStyle.Top;
+            UiTheme.ApplyDpiHeight(paramsCard, 250);
+
+            var lblParamsTitle = new Label
+            {
+                Text = "内部对账与低密度核算参数微调（改完点击底部「保存并应用设置」立即生效）",
+                Font = UiTheme.FontCardTitle,
+                ForeColor = UiTheme.Primary,
+                Dock = DockStyle.Top,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            UiTheme.ApplyDpiHeight(lblParamsTitle, 26);
+
+            var pChecks = new FlowLayoutPanel { Dock = DockStyle.Top, WrapContents = false, Padding = new Padding(0, 2, 0, 4) };
+            UiTheme.ApplyDpiHeight(pChecks, 32);
+            _chkEnableLowDense = new CheckBox { Text = "启用历史相似品低密度重量参考", AutoSize = true, Margin = new Padding(0, 3, 22, 0), Cursor = Cursors.Hand };
+            _chkOnlyFlagOvercharge = new CheckBox { Text = "客户模式仅标出多收差价（关闭则多/少收都显示）", AutoSize = true, Margin = new Padding(0, 3, 22, 0), Cursor = Cursors.Hand };
+            _chkGenerateSummarySheet = new CheckBox { Text = "自动生成 Excel「核对分析报表」首页", AutoSize = true, Margin = new Padding(0, 3, 0, 0), Cursor = Cursors.Hand };
+            pChecks.Controls.AddRange(new Control[] { _chkEnableLowDense, _chkOnlyFlagOvercharge, _chkGenerateSummarySheet });
+
+            var pGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 4, BackColor = Color.Transparent };
+            pGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 168));
+            pGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            pGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 178));
+            pGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            for (int r = 0; r < 4; r++)
+                pGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 25));
+
+            NumericUpDown MakeNum(decimal min, decimal max, decimal inc, int decimals) => new()
+            {
+                Minimum = min,
+                Maximum = max,
+                Increment = inc,
+                DecimalPlaces = decimals,
+                Width = 96,
+                Font = UiTheme.FontBody,
+                Margin = new Padding(0, 4, 8, 2)
+            };
+            Label MakeParamLbl(string text) => new()
+            {
+                Text = text,
+                Font = UiTheme.FontBodyBold,
+                ForeColor = UiTheme.TextBody,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            Control WrapWithHint(Control ctrl, string hint)
+            {
+                var fp = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, BackColor = Color.Transparent };
+                fp.Controls.Add(ctrl);
+                fp.Controls.Add(new Label { Text = hint, AutoSize = true, Font = UiTheme.FontSmall, ForeColor = UiTheme.TextMuted, Margin = new Padding(0, 7, 0, 0) });
+                return fp;
+            }
+
+            _numWeightDiffThreshold = MakeNum(0m, 50m, 0.05m, 2);
+            _numLowDenseMinRatio = MakeNum(1m, 100m, 1m, 0);
+            _numLowDenseMinSample = MakeNum(1m, 100m, 1m, 0);
+            _numExcludeMonthEndDays = MakeNum(0m, 15m, 1m, 0);
+            _numGramToKgThreshold = MakeNum(0m, 10000m, 50m, 0);
+            _txtSkipSheetKeywords = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 5, 0, 5), PlaceholderText = "英文逗号分隔，如：拦截,批货,退改件,追责,退改,退货" };
+            UiTheme.StyleTextBox(_txtSkipSheetKeywords);
+
+            pGrid.Controls.Add(MakeParamLbl("重量差异提醒阈值(kg)："), 0, 0);
+            pGrid.Controls.Add(WrapWithHint(_numWeightDiffThreshold, "大于此值提示重量差异"), 1, 0);
+            pGrid.Controls.Add(MakeParamLbl("低密度区间最小占比(%)："), 2, 0);
+            pGrid.Controls.Add(WrapWithHint(_numLowDenseMinRatio, "过滤偶发极低重异常单"), 3, 0);
+
+            pGrid.Controls.Add(MakeParamLbl("低密度最小保留样本数："), 0, 1);
+            pGrid.Controls.Add(WrapWithHint(_numLowDenseMinSample, "样本超此数则不受占比限制"), 1, 1);
+            pGrid.Controls.Add(MakeParamLbl("低密度排除月末天数："), 2, 1);
+            pGrid.Controls.Add(WrapWithHint(_numExcludeMonthEndDays, "0=不排除月末冲量单"), 3, 1);
+
+            pGrid.Controls.Add(MakeParamLbl("克→千克自动换算阈值："), 0, 2);
+            pGrid.Controls.Add(WrapWithHint(_numGramToKgThreshold, "0=关闭(重货>100kg必改0)"), 1, 2);
+
+            pGrid.Controls.Add(MakeParamLbl("跳过工作表关键词："), 0, 3);
+            pGrid.Controls.Add(_txtSkipSheetKeywords, 1, 3);
+            pGrid.SetColumnSpan(_txtSkipSheetKeywords, 3);
+
+            paramsCard.Controls.Add(pGrid);
+            paramsCard.Controls.Add(pChecks);
+            paramsCard.Controls.Add(lblParamsTitle);
+
+            var prefSpacer = new Panel { Dock = DockStyle.Top, Height = 10, BackColor = UiTheme.PageBg };
+            subPref.Controls.Add(paramsCard);
+            subPref.Controls.Add(prefSpacer);
+            subPref.Controls.Add(prefCard);
+
+            // === 子页签 B：表头别名映射（宽敞全屏编辑） ===
+            var mapCard = UiTheme.CreateCardPanel(new Padding(14, 10, 14, 10));
+            mapCard.Dock = DockStyle.Fill;
+
+            var mapHeader = new Label
+            {
+                Text = "账单表头别名映射（可直接双击单元格修改，多个别名用英文逗号 , 分隔；已支持精确优先防抢占匹配）",
+                Font = UiTheme.FontCardTitle,
+                ForeColor = UiTheme.TextPrimary,
+                Dock = DockStyle.Top,
+                Height = 28
+            };
+
+            _gridFieldMapping = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                AutoGenerateColumns = false,
+                ReadOnly = false,
+                EditMode = DataGridViewEditMode.EditOnEnter
+            };
+            UiTheme.StyleModernGrid(_gridFieldMapping, 30, fullRowSelect: false);
+            _gridFieldMapping.ReadOnly = false;
+            _gridFieldMapping.Columns.AddRange(
+                new DataGridViewTextBoxColumn { HeaderText = "字段标识", DataPropertyName = "FieldName", Width = 156, ReadOnly = true },
+                new DataGridViewTextBoxColumn { HeaderText = "中文说明", DataPropertyName = "DisplayName", Width = 152, ReadOnly = true },
+                new DataGridViewTextBoxColumn { HeaderText = "可识别表头别名（逗号分隔）", DataPropertyName = "AliasesText", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill },
+                new DataGridViewCheckBoxColumn { HeaderText = "必填", DataPropertyName = "IsRequired", Width = 64 },
+                new DataGridViewCheckBoxColumn { HeaderText = "重量列", DataPropertyName = "IsWeight", Width = 72 }
+            );
+
+            mapCard.Controls.Add(_gridFieldMapping);
+            mapCard.Controls.Add(mapHeader);
+            subMap.Controls.Add(mapCard);
+
+            subTabs.TabPages.Add(subPref);
+            subTabs.TabPages.Add(subMap);
+
+            layout.Controls.Add(subTabs);
             layout.Controls.Add(footerBar);
-            layout.Controls.Add(settingsSpacer);
-            layout.Controls.Add(prefCard);
             page.Controls.Add(layout);
         }
 
@@ -759,6 +870,18 @@ namespace ExpressTools.UI.Controls
 
             _chkAutoBackup.Checked = Config.AutoBackupBeforeReconcile;
             _chkAutoCheckUpdate.Checked = Config.AutoCheckUpdate;
+            if (_txtUpdateUrl != null)
+                _txtUpdateUrl.Text = Config.UpdateUrl ?? ExpressTools.helper.AppUpdateChecker.DefaultUpdateUrl;
+
+            if (_chkEnableLowDense != null) _chkEnableLowDense.Checked = Config.EnableLowDenseWeightCheck;
+            if (_chkOnlyFlagOvercharge != null) _chkOnlyFlagOvercharge.Checked = Config.OnlyFlagOvercharge;
+            if (_chkGenerateSummarySheet != null) _chkGenerateSummarySheet.Checked = Config.GenerateExcelSummarySheet;
+            if (_numWeightDiffThreshold != null) _numWeightDiffThreshold.Value = Math.Clamp(Config.WeightDiffThresholdKg, _numWeightDiffThreshold.Minimum, _numWeightDiffThreshold.Maximum);
+            if (_numLowDenseMinRatio != null) _numLowDenseMinRatio.Value = Math.Clamp(Config.LowDenseMinRatio * 100m, _numLowDenseMinRatio.Minimum, _numLowDenseMinRatio.Maximum);
+            if (_numLowDenseMinSample != null) _numLowDenseMinSample.Value = Math.Clamp(Config.LowDenseMinSampleCount, (int)_numLowDenseMinSample.Minimum, (int)_numLowDenseMinSample.Maximum);
+            if (_numExcludeMonthEndDays != null) _numExcludeMonthEndDays.Value = Math.Clamp(Config.LowDenseExcludeMonthEndDays, (int)_numExcludeMonthEndDays.Minimum, (int)_numExcludeMonthEndDays.Maximum);
+            if (_numGramToKgThreshold != null) _numGramToKgThreshold.Value = Math.Clamp(Config.GramToKgThreshold, _numGramToKgThreshold.Minimum, _numGramToKgThreshold.Maximum);
+            if (_txtSkipSheetKeywords != null) _txtSkipSheetKeywords.Text = string.Join(",", Config.SkipSheetKeywords ?? new List<string>());
             if (_lblDatabasePath != null)
             {
                 var dbPath = Config.GetResolvedDatabasePath();
@@ -803,6 +926,26 @@ namespace ExpressTools.UI.Controls
             Config.DefaultCity = _cmbDefaultCity.Text;
             Config.AutoBackupBeforeReconcile = _chkAutoBackup.Checked;
             Config.AutoCheckUpdate = _chkAutoCheckUpdate.Checked;
+            if (_txtUpdateUrl != null && !string.IsNullOrWhiteSpace(_txtUpdateUrl.Text))
+                Config.UpdateUrl = _txtUpdateUrl.Text.Trim();
+
+            if (_chkEnableLowDense != null) Config.EnableLowDenseWeightCheck = _chkEnableLowDense.Checked;
+            if (_chkOnlyFlagOvercharge != null) Config.OnlyFlagOvercharge = _chkOnlyFlagOvercharge.Checked;
+            if (_chkGenerateSummarySheet != null) Config.GenerateExcelSummarySheet = _chkGenerateSummarySheet.Checked;
+            if (_numWeightDiffThreshold != null) Config.WeightDiffThresholdKg = _numWeightDiffThreshold.Value;
+            if (_numLowDenseMinRatio != null) Config.LowDenseMinRatio = _numLowDenseMinRatio.Value / 100m;
+            if (_numLowDenseMinSample != null) Config.LowDenseMinSampleCount = (int)_numLowDenseMinSample.Value;
+            if (_numExcludeMonthEndDays != null) Config.LowDenseExcludeMonthEndDays = (int)_numExcludeMonthEndDays.Value;
+            if (_numGramToKgThreshold != null) Config.GramToKgThreshold = _numGramToKgThreshold.Value;
+            if (_txtSkipSheetKeywords != null)
+            {
+                Config.SkipSheetKeywords = _txtSkipSheetKeywords.Text
+                    .Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => s.Trim())
+                    .Where(s => !string.IsNullOrEmpty(s))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
 
             Config.FieldConfigs = _mappingRows.Select(row => new Config.FieldConfig
             {

@@ -64,6 +64,7 @@ namespace ExpressTools.UI.Controls
         private Button _btnFilterAll;
         private Button _btnFilterOver;
         private Button _btnFilterUnmatched;
+        private Label _lblAnomalyCountHint;
         private DataGridView _gridAnomalies;
         private DataGridView _gridProvinceRank;
 
@@ -532,11 +533,20 @@ namespace ExpressTools.UI.Controls
             UiTheme.StyleSecondaryButton(btnViewLedger, 26);
             btnViewLedger.Click += (_, _) => TriggerAnomalyLedger();
 
-            var btnOpenExcel = new Button { Text = "打开报表 Excel", Width = 106, Height = 26, Margin = new Padding(0) };
+            var btnOpenExcel = new Button { Text = "打开报表 Excel", Width = 106, Height = 26, Margin = new Padding(0, 0, 10, 0) };
             UiTheme.StyleSecondaryButton(btnOpenExcel, 26);
             btnOpenExcel.Click += (_, _) => TriggerOpenAnomalyExcel();
 
-            bar.Controls.AddRange(new Control[] { _btnFilterAll, _btnFilterOver, _btnFilterUnmatched, _txtAnomalySearch, btnQuoteAnomaly, btnViewLedger, btnOpenExcel });
+            _lblAnomalyCountHint = new Label
+            {
+                Text = "",
+                AutoSize = true,
+                Font = UiTheme.FontSmall,
+                ForeColor = UiTheme.TextMuted,
+                Margin = new Padding(0, 6, 0, 0)
+            };
+
+            bar.Controls.AddRange(new Control[] { _btnFilterAll, _btnFilterOver, _btnFilterUnmatched, _txtAnomalySearch, btnQuoteAnomaly, btnViewLedger, btnOpenExcel, _lblAnomalyCountHint });
 
             // 左右分栏：左侧异常明细 + 右侧异常省份 Top 排行
             var split = new SplitContainer
@@ -662,7 +672,7 @@ namespace ExpressTools.UI.Controls
             }
 
             var kw = _txtAnomalySearch?.Text?.Trim() ?? string.Empty;
-            var filtered = _lastReport.Anomalies.Where(a =>
+            var allMatched = _lastReport.Anomalies.Where(a =>
             {
                 if (_anomalyFilterMode == "overcharge" && (a.IsUnmatched || a.Diff >= 0)) return false;
                 if (_anomalyFilterMode == "unmatched" && !a.IsUnmatched) return false;
@@ -675,7 +685,15 @@ namespace ExpressTools.UI.Controls
                            (a.ProductInfo?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false);
                 }
                 return true;
-            }).Take(500).ToList();
+            }).ToList();
+
+            var filtered = allMatched.Take(500).ToList();
+            if (_lblAnomalyCountHint != null)
+            {
+                _lblAnomalyCountHint.Text = allMatched.Count > 500
+                    ? $"显示前 500 / 共 {allMatched.Count:N0} 条（完整见 Excel）"
+                    : $"共 {allMatched.Count:N0} 条";
+            }
 
             _gridAnomalies.DataSource = null;
             _gridAnomalies.DataSource = filtered;

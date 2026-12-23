@@ -407,17 +407,22 @@ namespace ExpressTools
 
                 using (var cmdWeights = conn.CreateCommand())
                 {
-                    cmdWeights.Transaction = tx;
-                    cmdWeights.CommandText = @"
-                        UPDATE express_info SET
-                            Weight = CASE WHEN Weight > 100 THEN Weight / 1000.0 ELSE Weight END,
-                            VolumetricWeight = CASE WHEN VolumetricWeight > 100 THEN VolumetricWeight / 1000.0 ELSE VolumetricWeight END,
-                            ChargeableWeight = CASE WHEN ChargeableWeight > 100 THEN ChargeableWeight / 1000.0 ELSE ChargeableWeight END,
-                            CenterWeight = CASE WHEN CenterWeight > 100 THEN CenterWeight / 1000.0 ELSE CenterWeight END,
-                            UpdateTime = @Now
-                        WHERE Weight > 100 OR VolumetricWeight > 100 OR ChargeableWeight > 100 OR CenterWeight > 100;";
-                    cmdWeights.Parameters.AddWithValue("@Now", DateTime.Now.Ticks);
-                    rows += cmdWeights.ExecuteNonQuery();
+                    var gramThreshold = Config.GramToKgThreshold;
+                    if (gramThreshold > 0)
+                    {
+                        cmdWeights.Transaction = tx;
+                        cmdWeights.CommandText = @"
+                            UPDATE express_info SET
+                                Weight = CASE WHEN Weight > @Th THEN Weight / 1000.0 ELSE Weight END,
+                                VolumetricWeight = CASE WHEN VolumetricWeight > @Th THEN VolumetricWeight / 1000.0 ELSE VolumetricWeight END,
+                                ChargeableWeight = CASE WHEN ChargeableWeight > @Th THEN ChargeableWeight / 1000.0 ELSE ChargeableWeight END,
+                                CenterWeight = CASE WHEN CenterWeight > @Th THEN CenterWeight / 1000.0 ELSE CenterWeight END,
+                                UpdateTime = @Now
+                            WHERE Weight > @Th OR VolumetricWeight > @Th OR ChargeableWeight > @Th OR CenterWeight > @Th;";
+                        cmdWeights.Parameters.AddWithValue("@Th", (double)gramThreshold);
+                        cmdWeights.Parameters.AddWithValue("@Now", DateTime.Now.Ticks);
+                        rows += cmdWeights.ExecuteNonQuery();
+                    }
                 }
 
                 tx.Commit();
@@ -469,14 +474,15 @@ namespace ExpressTools
             if (!string.IsNullOrEmpty(source.Lengthwidthandheight))
                 target.Lengthwidthandheight = source.Lengthwidthandheight.Replace('x', '*');
 
+            var th = Config.GramToKgThreshold;
             if (source.Weight > 0)
-                target.Weight = source.Weight > 100 ? source.Weight / 1000m : source.Weight;
+                target.Weight = th > 0 && source.Weight > th ? source.Weight / 1000m : source.Weight;
             if (source.ChargeableWeight > 0)
-                target.ChargeableWeight = source.ChargeableWeight > 100 ? source.ChargeableWeight / 1000m : source.ChargeableWeight;
+                target.ChargeableWeight = th > 0 && source.ChargeableWeight > th ? source.ChargeableWeight / 1000m : source.ChargeableWeight;
             if (source.CenterWeight > 0)
-                target.CenterWeight = source.CenterWeight > 100 ? source.CenterWeight / 1000m : source.CenterWeight;
+                target.CenterWeight = th > 0 && source.CenterWeight > th ? source.CenterWeight / 1000m : source.CenterWeight;
             if (source.VolumetricWeight > 0)
-                target.VolumetricWeight = source.VolumetricWeight > 100 ? source.VolumetricWeight / 1000m : source.VolumetricWeight;
+                target.VolumetricWeight = th > 0 && source.VolumetricWeight > th ? source.VolumetricWeight / 1000m : source.VolumetricWeight;
             if (source.ChargeableAmount > 0)
                 target.ChargeableAmount = source.ChargeableAmount;
             if (source.CalculatedFee > 0)
@@ -490,10 +496,12 @@ namespace ExpressTools
 
         private static void NormalizeWeights(ExpressInfo item)
         {
-            if (item.Weight > 100) item.Weight /= 1000m;
-            if (item.VolumetricWeight > 100) item.VolumetricWeight /= 1000m;
-            if (item.ChargeableWeight > 100) item.ChargeableWeight /= 1000m;
-            if (item.CenterWeight > 100) item.CenterWeight /= 1000m;
+            var th = Config.GramToKgThreshold;
+            if (th <= 0) return;
+            if (item.Weight > th) item.Weight /= 1000m;
+            if (item.VolumetricWeight > th) item.VolumetricWeight /= 1000m;
+            if (item.ChargeableWeight > th) item.ChargeableWeight /= 1000m;
+            if (item.CenterWeight > th) item.CenterWeight /= 1000m;
         }
 
         #endregion
@@ -788,9 +796,9 @@ namespace ExpressTools
         }
 
         /// <summary>
-        /// 获取低密度区间的计费重量（SQL 聚合 + 仅投影 3 列，大幅降低内存与 IO）
+        /// 获取低密度区间的计费重量（单条 SQL 聚合最小值 + 可微调参数 + 克/千克自动归一化）
         /// </summary>
-        public decimal GetLowDenseWeightZone(ExpressInfo expressInfo, out string detailStr, decimal threshold = 0.1m)
+        public decimal GetLowDenseWeightZone(ExpressInfo expressInfo, out string detailStr, decimal? threshold = null)
         {
             detailStr = string.Empty;
             if (expressInfo == null ||
@@ -800,31 +808,49 @@ namespace ExpressTools
                 return 0m;
             }
 
+            decimal effectiveThreshold = threshold ?? Config.LowDenseMinRatio;
+            int minSampleCount = Math.Max(1, Config.LowDenseMinSampleCount);
+            int excludeEndDays = Math.Max(0, Config.LowDenseExcludeMonthEndDays);
+            decimal gramTh = Config.GramToKgThreshold;
+
+            string normW = gramTh > 0 ? $"CASE WHEN Weight > @gramTh THEN Weight / 1000.0 ELSE Weight END" : "Weight";
+            string normCw = gramTh > 0 ? $"CASE WHEN CenterWeight > @gramTh THEN CenterWeight / 1000.0 ELSE CenterWeight END" : "CenterWeight";
+            string normChw = gramTh > 0 ? $"CASE WHEN ChargeableWeight > @gramTh THEN ChargeableWeight / 1000.0 ELSE ChargeableWeight END" : "ChargeableWeight";
+
             using var conn = OpenConnection();
 
-            decimal minWeight = ExecuteScalarDecimal(
-                conn,
-                "SELECT MIN(CASE WHEN Weight > 100 THEN Weight / 1000.0 ELSE Weight END) FROM express_info WHERE Weight > 0 AND ProductInfo = @product",
-                "@product",
-                expressInfo.ProductInfo);
+            // 性能优化：合并两次 MIN 查询为单条 SQL
+            decimal minWeight = 0m, minCenterWeight = 0m;
+            using (var minCmd = conn.CreateCommand())
+            {
+                minCmd.CommandText = $@"
+                    SELECT
+                        COALESCE(MIN(CASE WHEN Weight > 0 THEN {normW} ELSE NULL END), 0),
+                        COALESCE(MIN(CASE WHEN CenterWeight > 0 THEN {normCw} ELSE NULL END), 0)
+                    FROM express_info
+                    WHERE ProductInfo = @product";
+                minCmd.Parameters.AddWithValue("@product", expressInfo.ProductInfo);
+                if (gramTh > 0) minCmd.Parameters.AddWithValue("@gramTh", (double)gramTh);
 
-            decimal minCenterWeight = ExecuteScalarDecimal(
-                conn,
-                "SELECT MIN(CASE WHEN CenterWeight > 100 THEN CenterWeight / 1000.0 ELSE CenterWeight END) FROM express_info WHERE CenterWeight > 0 AND ProductInfo = @product",
-                "@product",
-                expressInfo.ProductInfo);
+                using var reader = minCmd.ExecuteReader();
+                if (reader.Read())
+                {
+                    minWeight = ReadDecimal(reader, 0);
+                    minCenterWeight = ReadDecimal(reader, 1);
+                }
+            }
 
             var rawData = new List<(DateTime CreateTime, decimal ChargeableWeight, string ExpressNumId)>();
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = @"
+                cmd.CommandText = $@"
                     SELECT CreateTime,
-                           CASE WHEN ChargeableWeight > 100 THEN ChargeableWeight / 1000.0 ELSE ChargeableWeight END AS NormChargeableWeight,
+                           {normChw} AS NormChargeableWeight,
                            ExpressNumId
                     FROM express_info
                     WHERE ChargeableWeight > 0
-                      AND (CASE WHEN ChargeableWeight > 100 THEN ChargeableWeight / 1000.0 ELSE ChargeableWeight END) >= @minWeight
-                      AND (CASE WHEN ChargeableWeight > 100 THEN ChargeableWeight / 1000.0 ELSE ChargeableWeight END) >= @minCenterWeight
+                      AND ({normChw}) >= @minWeight
+                      AND ({normChw}) >= @minCenterWeight
                       AND BranchName = @branchName
                       AND ProductInfo = @product
                       AND CreateTime IS NOT NULL
@@ -833,6 +859,7 @@ namespace ExpressTools
                 cmd.Parameters.AddWithValue("@minCenterWeight", (double)minCenterWeight);
                 cmd.Parameters.AddWithValue("@branchName", (object)expressInfo.BranchName ?? string.Empty);
                 cmd.Parameters.AddWithValue("@product", expressInfo.ProductInfo);
+                if (gramTh > 0) cmd.Parameters.AddWithValue("@gramTh", (double)gramTh);
 
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read())
@@ -848,10 +875,10 @@ namespace ExpressTools
             if (rawData.Count == 0)
                 return 0m;
 
-            // 排除月末 3 天
-            var chargeableWeights = rawData
-                .Where(x => x.CreateTime.Day <= DateTime.DaysInMonth(x.CreateTime.Year, x.CreateTime.Month) - 3)
-                .ToList();
+            // 按配置排除月末 N 天（0 表示不排除）
+            var chargeableWeights = excludeEndDays > 0
+                ? rawData.Where(x => x.CreateTime.Day <= DateTime.DaysInMonth(x.CreateTime.Year, x.CreateTime.Month) - excludeEndDays).ToList()
+                : rawData;
 
             if (chargeableWeights.Count == 0)
                 return 0m;
@@ -876,7 +903,7 @@ namespace ExpressTools
 
             int totalCount = chargeableWeights.Count;
             grouped = grouped
-                .Where(g => g.Count > 0 && ((decimal)g.Count / totalCount >= threshold || g.Count > 3))
+                .Where(g => g.Count > 0 && ((decimal)g.Count / totalCount >= effectiveThreshold || g.Count > minSampleCount))
                 .ToList();
 
             if (grouped.Count == 0)

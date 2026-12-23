@@ -686,7 +686,7 @@ namespace ExpressTools
             if (showNoUpdateDialog)
                 UpdateStatusText("正在检查软件更新...");
 
-            var result = await AppUpdateChecker.CheckForUpdatesAsync(cancellationToken: cancellationToken);
+            var result = await AppUpdateChecker.CheckForUpdatesAsync(Config.UpdateUrl, cancellationToken: cancellationToken);
             if (IsDisposed || !IsHandleCreated) return;
 
             BeginInvoke(new Action(() =>

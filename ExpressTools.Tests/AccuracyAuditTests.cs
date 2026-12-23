@@ -642,5 +642,118 @@ namespace ExpressTools.Tests
                 try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
             }
         }
+
+        [Fact]
+        public async Task Config_ReconcileParams_PersistAndAffectFeeProcessorAndDatabase()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"ParamsAudit_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var iniPath = Path.Combine(tempDir, "config.ini");
+            var dbPath = Path.Combine(tempDir, "p.db");
+            var billDir = Path.Combine(tempDir, "bills");
+            Directory.CreateDirectory(billDir);
+            var billFile = Path.Combine(billDir, "undercharge.xlsx");
+
+            try
+            {
+                Config.LoadOrCreateDefault(iniPath);
+                Config.EnableLowDenseWeightCheck = false;
+                Config.OnlyFlagOvercharge = false;
+                Config.GenerateExcelSummarySheet = false;
+                Config.WeightDiffThresholdKg = 0.25m;
+                Config.LowDenseMinRatio = 0.20m;
+                Config.LowDenseMinSampleCount = 5;
+                Config.LowDenseExcludeMonthEndDays = 0;
+                Config.GramToKgThreshold = 0m; // 关闭克自动转千克（适合重货 >100kg）
+                Config.Save();
+
+                Config.ResetToDefaults(saveImmediately: false);
+                Config.LoadFromIni(iniPath);
+                Assert.False(Config.EnableLowDenseWeightCheck);
+                Assert.False(Config.OnlyFlagOvercharge);
+                Assert.False(Config.GenerateExcelSummarySheet);
+                Assert.Equal(0.25m, Config.WeightDiffThresholdKg);
+                Assert.Equal(0.20m, Config.LowDenseMinRatio);
+                Assert.Equal(5, Config.LowDenseMinSampleCount);
+                Assert.Equal(0, Config.LowDenseExcludeMonthEndDays);
+                Assert.Equal(0m, Config.GramToKgThreshold);
+
+                // 验证 GramToKgThreshold = 0 时 150kg 不会被误除以 1000
+                using var db = new ExpressDatabase(dbPath);
+                db.BulkUpsertExpressInfos(new[] { new ExpressInfo { ExpressNumId = "HEAVY1", Weight = 150m, ChargeableWeight = 150m } });
+                Assert.Equal(150m, db.GetExpressInfo("HEAVY1").Weight);
+
+                // 验证 OnlyFlagOvercharge = false + GenerateExcelSummarySheet = false 生效
+                ExpressTool.LoadRules(new[]
+                {
+                    new Express
+                    {
+                        快递公司名称 = "测试网点",
+                        省份 = "广东",
+                        市 = "",
+                        区间费用 = new List<区间费用> { new() { 重量区间 = 10m, 首重重量 = 1m, 首重费用 = 5m, 续重重量 = 1m, 续重费用 = 2m } }
+                    }
+                });
+                using (var pkg = new ExcelPackage())
+                {
+                    var ws = pkg.Workbook.Worksheets.Add("明细");
+                    ws.Cells[1, 1].Value = "运单号";
+                    ws.Cells[1, 2].Value = "所属网点";
+                    ws.Cells[1, 3].Value = "目的省";
+                    ws.Cells[1, 4].Value = "目的市";
+                    ws.Cells[1, 5].Value = "结算重量";
+                    ws.Cells[1, 6].Value = "运费结算";
+                    ws.Cells[2, 1].Value = "U001";
+                    ws.Cells[2, 2].Value = "测试网点";
+                    ws.Cells[2, 3].Value = "广东";
+                    ws.Cells[2, 4].Value = "广州";
+                    ws.Cells[2, 5].Value = 2m; // 核对价 = 7元
+                    ws.Cells[2, 6].Value = 4m; // 账单价 = 4元（少收，差价 = +3元）
+                    pkg.SaveAs(new FileInfo(billFile));
+                }
+
+                var proc = new ExcelFeeProcessor(db);
+                await proc.ProcessExcelFilesAsync(billDir, isBranch: false);
+
+                using (var pkg = new ExcelPackage(new FileInfo(billFile)))
+                {
+                    Assert.Null(pkg.Workbook.Worksheets["核对分析报表"]); // 已关闭生成报表首页
+                    var ws = pkg.Workbook.Worksheets["明细"];
+                    Assert.Equal(7m, Convert.ToDecimal(ws.Cells[2, 8].Value));
+                    Assert.Equal(3m, Convert.ToDecimal(ws.Cells[2, 9].Value)); // 少收也完整显示 +3元
+                }
+            }
+            finally
+            {
+                Config.ApplyDefaults();
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void RateRuleEditorForm_Presets_ProduceValidRules()
+        {
+            Exception caught = null;
+            var t = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    foreach (var key in new[] { "flat_plus_extra", "first1_extra1", "half_kg", "remote_perkg" })
+                    {
+                        using var dlg = new ExpressTools.UI.Dialogs.RateRuleEditorForm(null, new[] { "测试快递" }, new[] { "测试表" });
+                        dlg.ApplyPreset(key);
+                        // 必须成功实例化且不抛异常
+                    }
+                }
+                catch (Exception ex)
+                {
+                    caught = ex;
+                }
+            });
+            t.SetApartmentState(System.Threading.ApartmentState.STA);
+            t.Start();
+            t.Join();
+            Assert.Null(caught);
+        }
     }
 }

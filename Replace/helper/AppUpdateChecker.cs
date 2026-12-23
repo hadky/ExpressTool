@@ -43,24 +43,35 @@ namespace ExpressTools.helper
         }
 
         public static async Task<UpdateCheckResult> CheckForUpdatesAsync(
-            string updateUrl = DefaultUpdateUrl,
+            string updateUrl = null,
             CancellationToken cancellationToken = default)
         {
             var currentVersion = Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 0, 0, 0);
+            updateUrl = string.IsNullOrWhiteSpace(updateUrl) ? DefaultUpdateUrl : updateUrl.Trim();
+            bool isGitHubApi = updateUrl.Contains("api.github.com", StringComparison.OrdinalIgnoreCase);
 
             try
             {
                 using var response = await HttpClient.GetAsync(updateUrl, cancellationToken).ConfigureAwait(false);
-                if (response.StatusCode == System.Net.HttpStatusCode.NotFound &&
-                    updateUrl.Contains("api.github.com", StringComparison.OrdinalIgnoreCase))
+                if (isGitHubApi &&
+                    (response.StatusCode == System.Net.HttpStatusCode.NotFound ||
+                     response.StatusCode == System.Net.HttpStatusCode.Forbidden ||
+                     response.StatusCode == System.Net.HttpStatusCode.TooManyRequests))
                 {
+                    // API 限流或异常时，自动回退到 GitHub releases/latest 页面重定向（不消耗 API 配额）
+                    var fallback = await TryCheckViaGitHubRedirectAsync(currentVersion, cancellationToken).ConfigureAwait(false);
+                    if (fallback != null)
+                        return fallback;
+
                     return new UpdateCheckResult
                     {
                         Success = true,
                         HasUpdate = false,
                         CurrentVersion = currentVersion,
                         ReleaseUrl = DefaultReleasesPageUrl,
-                        Message = $"当前版本：v{FormatVersion(currentVersion)}（GitHub 仓库尚无已发布的 Release 版本）"
+                        Message = response.StatusCode == System.Net.HttpStatusCode.NotFound
+                            ? $"当前版本：v{FormatVersion(currentVersion)}（未检测到公开的 GitHub Release，请确认仓库已公开并已发布编译版）"
+                            : $"当前版本：v{FormatVersion(currentVersion)}（GitHub API 暂时限流，请稍后再试）"
                     };
                 }
 
@@ -221,6 +232,54 @@ namespace ExpressTools.helper
                     ? $"发现新版本：v{FormatVersion(remoteVersion)}（当前版本：v{FormatVersion(currentVersion)}）"
                     : $"已经是最新版本！当前版本：v{FormatVersion(currentVersion)}"
             };
+        }
+
+        private static async Task<UpdateCheckResult> TryCheckViaGitHubRedirectAsync(
+            Version currentVersion,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+                using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
+                client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("ExpressTools-Updater", "1.2"));
+
+                using var resp = await client.GetAsync(DefaultReleasesPageUrl, cancellationToken).ConfigureAwait(false);
+                var location = resp.Headers.Location?.ToString();
+                if (string.IsNullOrEmpty(location))
+                    return null;
+
+                var idx = location.LastIndexOf("/tag/", StringComparison.OrdinalIgnoreCase);
+                if (idx < 0)
+                    return null;
+
+                var tag = location.Substring(idx + 5).Trim('/').Trim();
+                var versionStr = tag.TrimStart('v', 'V', ' ');
+                if (!TryParseNormalizedVersion(versionStr, out var remoteVersion))
+                    return null;
+
+                var fullUrl = location.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                    ? location
+                    : $"https://github.com{location}";
+                bool hasUpdate = remoteVersion > NormalizeVersion(currentVersion);
+                return new UpdateCheckResult
+                {
+                    Success = true,
+                    HasUpdate = hasUpdate,
+                    CurrentVersion = currentVersion,
+                    RemoteVersion = remoteVersion,
+                    ReleaseName = tag,
+                    ReleaseUrl = fullUrl,
+                    DownloadUrl = fullUrl,
+                    Message = hasUpdate
+                        ? $"发现新版本：v{FormatVersion(remoteVersion)}（当前版本：v{FormatVersion(currentVersion)}）"
+                        : $"已经是最新版本！当前版本：v{FormatVersion(currentVersion)}"
+                };
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static bool TryParseNormalizedVersion(string text, out Version version)
