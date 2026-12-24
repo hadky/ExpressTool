@@ -101,24 +101,34 @@ namespace ExpressTools.ExcelFeeChecker
             sample.Cells[2, 9].Value = "标准示例（可直接修改为实际报价）";
 
             sample.Cells[3, 1].Value = "示例申通";
-            sample.Cells[3, 2].Value = "偏远";
-            sample.Cells[3, 3].Value = "新疆|西藏";
+            sample.Cells[3, 2].Value = "江浙沪";
+            sample.Cells[3, 3].Value = "江苏|浙江|上海";
             sample.Cells[3, 4].Value = "";
             sample.Cells[3, 5].Value = "2025-01-01";
             sample.Cells[3, 6].Value = "";
-            sample.Cells[3, 7].Value = "[0,1,12,1,6]";
-            sample.Cells[3, 8].Value = "[5,,2,F]";
-            sample.Cells[3, 9].Value = "超 5kg 按票加收 2 元示例";
+            sample.Cells[3, 7].Value = "[1,1,2.8,0,0; 3,3,3.5,0,0; 0,3,3.5,1,1.2]";
+            sample.Cells[3, 8].Value = "";
+            sample.Cells[3, 9].Value = "电商分段一口价+超重续重示例";
 
             sample.Cells[4, 1].Value = "示例申通";
-            sample.Cells[4, 2].Value = "全国默认";
-            sample.Cells[4, 3].Value = "默认";
+            sample.Cells[4, 2].Value = "偏远";
+            sample.Cells[4, 3].Value = "新疆|西藏";
             sample.Cells[4, 4].Value = "";
-            sample.Cells[4, 5].Value = "";
+            sample.Cells[4, 5].Value = "2025-01-01";
             sample.Cells[4, 6].Value = "";
-            sample.Cells[4, 7].Value = "[0,1,6,1,3]";
-            sample.Cells[4, 8].Value = "";
-            sample.Cells[4, 9].Value = "未单独配置的省份兜底规则";
+            sample.Cells[4, 7].Value = "[0,1,12,1,6]";
+            sample.Cells[4, 8].Value = "[5,,2,F]";
+            sample.Cells[4, 9].Value = "超 5kg 按票加收 2 元示例";
+
+            sample.Cells[5, 1].Value = "示例申通";
+            sample.Cells[5, 2].Value = "全国默认";
+            sample.Cells[5, 3].Value = "默认";
+            sample.Cells[5, 4].Value = "";
+            sample.Cells[5, 5].Value = "";
+            sample.Cells[5, 6].Value = "";
+            sample.Cells[5, 7].Value = "[0,1,6,1,3]";
+            sample.Cells[5, 8].Value = "";
+            sample.Cells[5, 9].Value = "未单独配置的省份兜底规则";
 
             sample.Cells.AutoFitColumns();
 

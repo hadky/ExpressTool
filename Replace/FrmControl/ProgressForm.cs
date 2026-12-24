@@ -1,4 +1,5 @@
 ﻿using System;
+using System.ComponentModel;
 using System.Drawing;
 using System.Windows.Forms;
 using ExpressTools.UI;
@@ -10,6 +11,10 @@ namespace ExpressTools
         private volatile bool _isCancellationRequested;
 
         public bool IsCancellationRequested => _isCancellationRequested;
+
+        [Browsable(false)]
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public string TitlePrefix { get; set; } = "导入进度";
 
         public event Action CancellationRequested;
 
@@ -62,7 +67,7 @@ namespace ExpressTools
             progressBar1.Value = percentage;
             lblStatus.Text = status;
             lblPercentage.Text = $"{percentage}%";
-            Text = $"导入进度 - {percentage}%";
+            Text = $"{TitlePrefix} - {percentage}%";
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

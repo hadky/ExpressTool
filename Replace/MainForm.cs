@@ -633,21 +633,32 @@ namespace ExpressTools
             _isLoadingRules = true;
 
             string rateFilePath = Config.GetResolvedRateFilePath();
+            bool autoCreatedDefault = false;
             if (!File.Exists(rateFilePath))
             {
-                _reconcileView.AppendLog($"未找到资费配置文件：{rateFilePath}");
-                _reconcileView.UpdateRuleStats(0, 0, configExists: false);
-                _rulesView.RefreshRules(Array.Empty<Express>(), rateFilePath);
-                _lblSidebarStatus.Text = "● 缺少资费配置文件";
-                _lblSidebarStatus.ForeColor = Color.FromArgb(251, 191, 36);
-                UpdateStatusText("缺少资费配置文件，请在顶部引导条一键生成模板或选择已有表格");
-                _isLoadingRules = false;
-                return;
+                try
+                {
+                    ExpressRateLoader.CreateTemplateFile(rateFilePath);
+                    autoCreatedDefault = true;
+                    _reconcileView.AppendLog($"首次使用：已自动生成默认资费模板 {rateFilePath}");
+                }
+                catch (Exception ex)
+                {
+                    _reconcileView.AppendLog($"未找到资费配置文件，且自动创建默认模板失败：{ex.Message}");
+                    _reconcileView.UpdateRuleStats(0, 0, configExists: false);
+                    _rulesView.RefreshRules(Array.Empty<Express>(), rateFilePath);
+                    _lblSidebarStatus.Text = "● 缺少资费配置文件";
+                    _lblSidebarStatus.ForeColor = Color.FromArgb(251, 191, 36);
+                    UpdateStatusText("缺少资费配置文件，请在顶部引导条一键生成模板或选择已有表格");
+                    _isLoadingRules = false;
+                    return;
+                }
             }
 
             try
             {
-                _reconcileView.ClearLog();
+                if (!autoCreatedDefault)
+                    _reconcileView.ClearLog();
                 _reconcileView.AppendLog("开始加载运费规则...");
                 UpdateStatusText("正在加载资费规则...");
 
@@ -666,7 +677,9 @@ namespace ExpressTools
 
                 _lblSidebarStatus.Text = $"● 已就绪 ({companies.Count} 家 / {rules.Count} 条)";
                 _lblSidebarStatus.ForeColor = Color.FromArgb(74, 222, 128);
-                UpdateStatusText($"资费规则加载完成：{companies.Count} 家快递，共 {rules.Count} 条规则");
+                UpdateStatusText(autoCreatedDefault
+                    ? $"已为新用户自动创建默认模板（{Path.GetFileName(rateFilePath)}），共加载 {rules.Count} 条示例规则"
+                    : $"资费规则加载完成：{companies.Count} 家快递，共 {rules.Count} 条规则");
             }
             catch (Exception ex)
             {
@@ -706,27 +719,33 @@ namespace ExpressTools
                         var notes = string.IsNullOrWhiteSpace(result.ReleaseNotes)
                             ? ""
                             : "\n\n更新内容：\n" + (result.ReleaseNotes.Length > 360 ? result.ReleaseNotes.Substring(0, 360) + "..." : result.ReleaseNotes);
-                        var targetUrl = !string.IsNullOrWhiteSpace(result.ReleaseUrl) ? result.ReleaseUrl : AppUpdateChecker.DefaultReleasesPageUrl;
-                        var choice = MessageBox.Show(
-                            $"{result.Message}{notes}\n\n是否立即打开 GitHub 发布页面下载最新版本？",
-                            "发现新版本",
-                            MessageBoxButtons.YesNo,
-                            MessageBoxIcon.Information);
-                        if (choice == DialogResult.Yes)
+                        var canAutoDownload = !string.IsNullOrWhiteSpace(result.DownloadUrl) &&
+                                              (result.DownloadUrl.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                                               result.DownloadUrl.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
+
+                        if (canAutoDownload)
                         {
-                            try
+                            var fileHint = !string.IsNullOrWhiteSpace(result.AssetName) ? result.AssetName : Path.GetFileName(result.DownloadUrl);
+                            var choice = MessageBox.Show(
+                                $"{result.Message}{notes}\n\n安装包：{fileHint}\n\n是否立即全自动下载并替换更新（完成后自动重启）？",
+                                "发现新版本",
+                                MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Information);
+                            if (choice == DialogResult.Yes)
                             {
-                                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                                {
-                                    FileName = targetUrl,
-                                    UseShellExecute = true
-                                });
+                                _ = PerformAutoUpdateAsync(result);
                             }
-                            catch (Exception ex)
-                            {
-                                MessageBox.Show($"无法打开浏览器：{ex.Message}\n下载地址：{targetUrl}", "提示",
-                                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                            }
+                        }
+                        else
+                        {
+                            var targetUrl = !string.IsNullOrWhiteSpace(result.ReleaseUrl) ? result.ReleaseUrl : AppUpdateChecker.DefaultReleasesPageUrl;
+                            var choice = MessageBox.Show(
+                                $"{result.Message}{notes}\n\n是否立即打开 GitHub 发布页面下载最新版本？",
+                                "发现新版本",
+                                MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Information);
+                            if (choice == DialogResult.Yes)
+                                OpenExternalUrl(targetUrl);
                         }
                     }
                     else
@@ -735,6 +754,79 @@ namespace ExpressTools
                     }
                 }
             }));
+        }
+
+        private async Task PerformAutoUpdateAsync(UpdateCheckResult result)
+        {
+            using var progressForm = new ProgressForm { TitlePrefix = "下载更新" };
+            using var cts = new CancellationTokenSource();
+            progressForm.ResetCancellation();
+            progressForm.CancellationRequested += () => { if (!cts.IsCancellationRequested) cts.Cancel(); };
+            progressForm.Show(this);
+            progressForm.UpdateProgress(0, $"正在连接 GitHub 下载 v{AppUpdateChecker.FormatVersion(result.RemoteVersion)}...");
+
+            try
+            {
+                var progress = new Progress<(long Downloaded, long Total)>(p =>
+                {
+                    if (progressForm.IsDisposed || cts.IsCancellationRequested) return;
+                    double dlMb = p.Downloaded / 1024d / 1024d;
+                    if (p.Total > 0)
+                    {
+                        int pct = (int)Math.Clamp(p.Downloaded * 100L / p.Total, 0, 100);
+                        double totalMb = p.Total / 1024d / 1024d;
+                        progressForm.UpdateProgress(pct, $"正在下载 {result.AssetName}：{dlMb:0.0} / {totalMb:0.0} MB");
+                    }
+                    else
+                    {
+                        progressForm.UpdateProgress(50, $"正在下载 {result.AssetName}：{dlMb:0.0} MB");
+                    }
+                });
+
+                var downloadedPath = await AppUpdateChecker.DownloadUpdateAsync(
+                    result.DownloadUrl, result.AssetName, progress, cts.Token);
+
+                if (IsDisposed) return;
+                progressForm.UpdateProgress(100, "下载与完整性校验完成，正在自动替换并重启...");
+                await Task.Delay(350);
+
+                AppUpdateChecker.LaunchSelfReplaceAndExit(downloadedPath);
+                Application.Exit();
+            }
+            catch (OperationCanceledException)
+            {
+                UpdateStatusText("已取消自动更新下载");
+            }
+            catch (Exception ex)
+            {
+                progressForm.Close();
+                var fallback = MessageBox.Show(
+                    $"自动下载更新失败：{ex.Message}\n\n是否改为打开浏览器前往 GitHub 发布页手动下载？",
+                    "更新失败",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning);
+                if (fallback == DialogResult.Yes)
+                {
+                    OpenExternalUrl(!string.IsNullOrWhiteSpace(result.ReleaseUrl) ? result.ReleaseUrl : AppUpdateChecker.DefaultReleasesPageUrl);
+                }
+            }
+        }
+
+        private static void OpenExternalUrl(string targetUrl)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = targetUrl,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"无法打开浏览器：{ex.Message}\n下载地址：{targetUrl}", "提示",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         private void UpdateStatusText(string text)

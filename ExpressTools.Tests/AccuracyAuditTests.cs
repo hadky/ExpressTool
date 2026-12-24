@@ -895,5 +895,81 @@ namespace ExpressTools.Tests
             Assert.Contains("按整公斤每 kg 额外加收 2 元", plain);
             Assert.Contains("常用重量速览：", plain);
         }
+
+        [Fact]
+        public void AppUpdateChecker_SelectsMatchingSingleExeAsset_And_ValidatesPeHeader()
+        {
+            const string json = @"{
+                ""tag_name"": ""v1.3.0"",
+                ""name"": ""v1.3.0"",
+                ""html_url"": ""https://github.com/hadky/ExpressTool/releases/tag/v1.3.0"",
+                ""assets"": [
+                    { ""name"": ""ExpressTools-win-x64-lite-single.exe"", ""browser_download_url"": ""https://example.com/lite.exe"" },
+                    { ""name"": ""ExpressTools-win-x64-single.exe"", ""browser_download_url"": ""https://example.com/portable.exe"" },
+                    { ""name"": ""ExpressTools-win-x64-portable.zip"", ""browser_download_url"": ""https://example.com/portable.zip"" }
+                ]
+            }";
+
+            var portable = ExpressTools.helper.AppUpdateChecker.ParseGitHubReleaseJson(json, new Version(1, 2, 5, 0), preferLite: false);
+            Assert.Equal("ExpressTools-win-x64-single.exe", portable.AssetName);
+            Assert.Equal("https://example.com/portable.exe", portable.DownloadUrl);
+
+            var lite = ExpressTools.helper.AppUpdateChecker.ParseGitHubReleaseJson(json, new Version(1, 2, 5, 0), preferLite: true);
+            Assert.Equal("ExpressTools-win-x64-lite-single.exe", lite.AssetName);
+            Assert.Equal("https://example.com/lite.exe", lite.DownloadUrl);
+
+            var tempDir = Path.Combine(Path.GetTempPath(), $"UpdaterAudit_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var goodExe = Path.Combine(tempDir, "good.exe");
+                var bytes = new byte[200];
+                bytes[0] = (byte)'M';
+                bytes[1] = (byte)'Z';
+                File.WriteAllBytes(goodExe, bytes);
+                Assert.True(ExpressTools.helper.AppUpdateChecker.ValidateDownloadedPackage(goodExe, "ExpressTools.exe", out _, minBytes: 100));
+
+                var fakeHtml = Path.Combine(tempDir, "bad.exe");
+                File.WriteAllText(fakeHtml, "<!doctype html>" + new string(' ', 200));
+                Assert.False(ExpressTools.helper.AppUpdateChecker.ValidateDownloadedPackage(fakeHtml, "ExpressTools.exe", out var badReason, minBytes: 100));
+                Assert.Contains("MZ", badReason);
+
+                var script = ExpressTools.helper.AppUpdateChecker.BuildReplaceScript(
+                    @"C:\Temp\中文 目录\ExpressTools-win-x64-single.exe",
+                    @"D:\快递 工具\ExpressTools.exe",
+                    12345);
+                Assert.Contains("chcp 65001", script);
+                Assert.Contains("12345", script);
+                Assert.Contains(@"D:\快递 工具\ExpressTools.exe", script);
+                Assert.Contains("move /y \"%BAK%\" \"%DST%\"", script);
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void ExpressRateLoader_AutoCreatesDefaultTemplate_AndLoadsCleanly()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"DefaultTemplateAudit_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var ratePath = Path.Combine(tempDir, "运费设置.xlsx");
+            try
+            {
+                Assert.False(File.Exists(ratePath));
+                ExpressRateLoader.CreateTemplateFile(ratePath);
+                Assert.True(File.Exists(ratePath));
+
+                var rules = ExpressRateLoader.LoadRatesFromExcel(ratePath);
+                Assert.True(rules.Count >= 7); // 广东/广西 + 江/浙/沪 + 新疆/西藏 + 默认 = 8 条
+                Assert.True(ExpressTool.CalculateDetailed("示例申通", "江苏", "南京", 1m, new DateTime(2025, 6, 1)).IsValid);
+                Assert.True(ExpressTool.CalculateDetailed("示例申通", "广东", "广州", 2m, new DateTime(2025, 6, 1)).IsValid);
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
+        }
     }
 }
