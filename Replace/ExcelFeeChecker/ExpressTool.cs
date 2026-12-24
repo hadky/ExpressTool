@@ -497,5 +497,121 @@ namespace ExpressTools.ExcelFeeChecker
 
             return result;
         }
+
+        /// <summary>
+        /// 生成单行大白话资费摘要（用于规则列表表格，一眼看懂计费模式）
+        /// </summary>
+        public static string ExplainRuleSummary(Express rule)
+        {
+            if (rule?.区间费用 == null || rule.区间费用.Count == 0)
+                return "未配置资费区间";
+
+            var ordered = rule.区间费用.OrderBy(i => i.重量区间).ToList();
+            var parts = new List<string>();
+            decimal prevMax = 0m;
+            bool hasAdditional = false;
+
+            foreach (var iv in ordered.Take(3))
+            {
+                string rangeText = iv.重量区间 >= 9999m
+                    ? (prevMax > 0 ? $"{prevMax:0.##}kg以上" : "不限重")
+                    : (prevMax > 0 ? $"{prevMax:0.##}~{iv.重量区间:0.##}kg" : $"{iv.重量区间:0.##}kg内");
+
+                if (iv.续重重量 <= 0 || (iv.重量区间 < 9999m && iv.重量区间 <= iv.首重重量))
+                {
+                    parts.Add($"{rangeText}一口价{iv.首重费用:0.##}元");
+                }
+                else if (iv.首重重量 <= 0)
+                {
+                    parts.Add($"{rangeText}起步{iv.首重费用:0.##}元+全重每{iv.续重重量:0.##}kg {iv.续重费用:0.##}元");
+                }
+                else
+                {
+                    parts.Add($"{rangeText}首{iv.首重重量:0.##}kg {iv.首重费用:0.##}元+续每{iv.续重重量:0.##}kg {iv.续重费用:0.##}元");
+                }
+
+                if (iv.加收规则列表 != null && iv.加收规则列表.Count > 0)
+                    hasAdditional = true;
+
+                prevMax = iv.重量区间;
+            }
+
+            if (ordered.Count > 3)
+                parts.Add($"…共{ordered.Count}段");
+            if (ordered.Any(i => i.加收规则列表 != null && i.加收规则列表.Count > 0))
+                hasAdditional = true;
+
+            return string.Join("；", parts) + (hasAdditional ? "（含加收）" : string.Empty);
+        }
+
+        /// <summary>
+        /// 生成逐段完整大白话资费解读（含每段范围、一口价/首续重/全重计费、额外加收与常用重量速览）
+        /// </summary>
+        public static string ExplainRulePlainChinese(Express rule, bool includeSamplePrices = true)
+        {
+            if (rule?.区间费用 == null || rule.区间费用.Count == 0)
+                return "当前规则尚未添加任何计费区间，请先在上方套用模板或点击「＋ 新增区间」。";
+
+            var sb = new StringBuilder();
+            var ordered = rule.区间费用.OrderBy(i => i.重量区间).ToList();
+            decimal prevMax = 0m;
+
+            for (int idx = 0; idx < ordered.Count; idx++)
+            {
+                var iv = ordered[idx];
+                bool isInf = iv.重量区间 >= 9999m;
+                string rangeText = isInf
+                    ? (prevMax > 0 ? $"大于 {prevMax:0.##}kg" : "任意重量")
+                    : (prevMax > 0 ? $"{prevMax:0.##} ~ {iv.重量区间:0.##}kg" : $"0 ~ {iv.重量区间:0.##}kg");
+
+                if (iv.续重重量 <= 0 || (!isInf && iv.重量区间 <= iv.首重重量))
+                {
+                    sb.AppendLine($"• 第 {idx + 1} 段（{rangeText}）：一口价 {iv.首重费用:0.##} 元（不另收续重）");
+                }
+                else if (iv.首重重量 <= 0)
+                {
+                    sb.AppendLine($"• 第 {idx + 1} 段（{rangeText}）：起步操作费 {iv.首重费用:0.##} 元 + 全重每 {iv.续重重量:0.##}kg 收 {iv.续重费用:0.##} 元（不足按整单位向上取整）");
+                }
+                else
+                {
+                    sb.AppendLine($"• 第 {idx + 1} 段（{rangeText}）：首重 {iv.首重重量:0.##}kg = {iv.首重费用:0.##} 元，超出部分每 {iv.续重重量:0.##}kg 加收 {iv.续重费用:0.##} 元（向上取整）");
+                }
+
+                prevMax = iv.重量区间;
+            }
+
+            var addRules = ordered.SelectMany(i => i.加收规则列表 ?? Enumerable.Empty<加收规则明细>())
+                .GroupBy(a => (a.起始重量, a.结束重量, a.加收金额, a.按公斤加收))
+                .Select(g => g.First())
+                .OrderBy(a => a.起始重量)
+                .ToList();
+
+            if (addRules.Count > 0)
+            {
+                foreach (var a in addRules)
+                {
+                    string cond = a.结束重量.HasValue
+                        ? $"{a.起始重量:0.##} ~ {a.结束重量.Value:0.##}kg（不含上限）"
+                        : (a.起始重量 > 0 ? $"满 {a.起始重量:0.##}kg 起" : "所有重量");
+                    string mode = a.按公斤加收
+                        ? $"按整公斤每 kg 额外加收 {a.加收金额:0.##} 元"
+                        : $"每票固定额外加收 {a.加收金额:0.##} 元";
+                    sb.AppendLine($"• 【额外加收】{cond}：{mode}");
+                }
+            }
+
+            if (includeSamplePrices)
+            {
+                var samples = new[] { 0.5m, 1m, 2m, 3m, 5m, 10m, 20m };
+                var priceParts = samples.Select(w =>
+                {
+                    var res = CalculateCore(rule, w);
+                    return res.IsValid ? $"{w:0.##}kg={res.TotalFee:0.##}元" : $"{w:0.##}kg=超限";
+                });
+                sb.Append("常用重量速览：" + string.Join("  |  ", priceParts));
+            }
+
+            return sb.ToString().TrimEnd();
+        }
     }
 }

@@ -53,6 +53,7 @@ namespace ExpressTools.UI.Controls
         private Label _lblCount;
         private DataGridView _gridRules;
         private DataGridViewTextBoxColumn _colCompany;
+        private RichTextBox _richRuleExplain;
         private Button _btnSaveExcel;
         private ContextMenuStrip _ruleContextMenu;
 
@@ -343,9 +344,10 @@ namespace ExpressTools.UI.Controls
                 new DataGridViewTextBoxColumn { HeaderText = "生效日期", DataPropertyName = "EffectiveText", Width = 94, MinimumWidth = 84 },
                 new DataGridViewTextBoxColumn { HeaderText = "过期日期", DataPropertyName = "ExpiryText", Width = 94, MinimumWidth = 84 },
                 new DataGridViewTextBoxColumn { HeaderText = "区间数", DataPropertyName = "IntervalCount", Width = 76, MinimumWidth = 68, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleCenter } },
-                new DataGridViewTextBoxColumn { HeaderText = "费率摘要", DataPropertyName = "RateSummary", MinimumWidth = 180, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill }
+                new DataGridViewTextBoxColumn { HeaderText = "费率大白话摘要", DataPropertyName = "RateSummary", MinimumWidth = 220, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill }
             );
             _gridRules.CellFormatting += GridRules_CellFormatting;
+            _gridRules.SelectionChanged += (_, _) => UpdateSelectedRuleExplain();
             _gridRules.CellMouseDown += (_, e) =>
             {
                 if (e.Button == MouseButtons.Right && e.RowIndex >= 0)
@@ -355,24 +357,86 @@ namespace ExpressTools.UI.Controls
                     _gridRules.CurrentCell = _gridRules.Rows[e.RowIndex].Cells[Math.Max(0, e.ColumnIndex)];
                 }
             };
-            _gridRules.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) TriggerQuoteSelectedRule(); };
+            _gridRules.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) EditSelectedRule(); };
+
+            // 底部选中规则「大白话资费解读」预览卡片
+            var explainCard = UiTheme.CreateCardPanel(new Padding(12, 6, 12, 6), Color.FromArgb(248, 250, 252), UiTheme.CardBorder);
+            explainCard.Dock = DockStyle.Bottom;
+            UiTheme.ApplyDpiHeight(explainCard, 108);
+
+            var explainHeader = new FlowLayoutPanel { Dock = DockStyle.Top, WrapContents = false, BackColor = Color.Transparent };
+            UiTheme.ApplyDpiHeight(explainHeader, 28);
+            explainHeader.Controls.Add(new Label
+            {
+                Text = "选中规则 · 大白话资费解读与快捷操作",
+                AutoSize = true,
+                Font = UiTheme.FontBodyBold,
+                ForeColor = UiTheme.Primary,
+                Margin = new Padding(0, 4, 14, 0)
+            });
+
+            var btnQuickEdit = new Button { Text = "编辑此规则", Width = 86, Height = 24, Margin = new Padding(0, 0, 6, 0) };
+            UiTheme.StylePrimaryButton(btnQuickEdit, 24);
+            btnQuickEdit.Click += (_, _) => EditSelectedRule();
+
+            var btnQuickClone = new Button { Text = "复制新建", Width = 78, Height = 24, Margin = new Padding(0, 0, 6, 0) };
+            UiTheme.StyleSecondaryButton(btnQuickClone, 24);
+            btnQuickClone.Click += (_, _) => CloneSelectedRule();
+
+            var btnQuickQuote = new Button { Text = "带入比价试算", Width = 98, Height = 24, Margin = new Padding(0) };
+            UiTheme.StyleSuccessButton(btnQuickQuote, 24);
+            btnQuickQuote.Click += (_, _) => TriggerQuoteSelectedRule();
+
+            explainHeader.Controls.AddRange(new Control[] { btnQuickEdit, btnQuickClone, btnQuickQuote });
+
+            _richRuleExplain = new RichTextBox
+            {
+                Dock = DockStyle.Fill,
+                ReadOnly = true,
+                BorderStyle = BorderStyle.None,
+                BackColor = Color.FromArgb(248, 250, 252),
+                ForeColor = UiTheme.TextPrimary,
+                Font = UiTheme.FontSmall,
+                ScrollBars = RichTextBoxScrollBars.Vertical,
+                Text = "点击上方任意一条资费规则，即可在此查看逐段大白话解读与常用重量报价速览（双击行直接打开编辑向导）。"
+            };
+            explainCard.Controls.Add(_richRuleExplain);
+            explainCard.Controls.Add(explainHeader);
+
+            var explainSpacer = new Panel { Dock = DockStyle.Bottom, Height = 8, BackColor = UiTheme.PageBg };
 
             tableCard.Controls.Add(_gridRules);
             tableCard.Controls.Add(filterBar);
 
             var beginnerBanner = UiTheme.CreateBanner(
-                "新手 3 步维护资费：① 点「＋ 新增规则」（内置 4 套常见模板+一键填省份+多档试算）  →  ② 可双击任意行立即试算验证  →  ③ 改完点右上绿色「保存到 Excel」写入文件",
+                "新手 3 步维护资费：① 点「＋ 新增规则」或双击行打开编辑向导（内置 8 套简单/复杂计费模板 + 一键填省）  →  ② 下方实时看懂大白话解读  →  ③ 改完点右上绿色「保存到 Excel」",
                 Color.FromArgb(239, 246, 255), UiTheme.Primary, Color.FromArgb(30, 58, 138), 32);
             UiTheme.ApplyDpiHeight(beginnerBanner, 32);
 
             var rulesSpacer = new Panel { Dock = DockStyle.Top, Height = 8, BackColor = UiTheme.PageBg };
             var rulesSpacerTop = new Panel { Dock = DockStyle.Top, Height = 8, BackColor = UiTheme.PageBg };
             layout.Controls.Add(tableCard);
+            layout.Controls.Add(explainSpacer);
+            layout.Controls.Add(explainCard);
             layout.Controls.Add(rulesSpacer);
             layout.Controls.Add(actionCard);
             layout.Controls.Add(rulesSpacerTop);
             layout.Controls.Add(beginnerBanner);
             page.Controls.Add(layout);
+        }
+
+        private void UpdateSelectedRuleExplain()
+        {
+            if (_richRuleExplain == null) return;
+            var row = GetSelectedRuleRow();
+            if (row?.RawRule == null)
+            {
+                _richRuleExplain.Text = "点击上方任意一条资费规则，即可在此查看逐段大白话解读与常用重量报价速览。";
+                return;
+            }
+            var r = row.RawRule;
+            var title = $"【{r.快递公司名称} · {row.Province}{(string.IsNullOrEmpty(r.市) ? "（全省）" : "·" + r.市)}】";
+            _richRuleExplain.Text = title + "\r\n" + ExpressTool.ExplainRulePlainChinese(r, includeSamplePrices: true);
         }
 
         private RuleDisplayRow GetSelectedRuleRow()
@@ -1143,10 +1207,7 @@ namespace ExpressTools.UI.Controls
                 if (r.过期日期.Date < today) status = "已过期";
                 else if (r.生效日期.Date > today) status = "未生效";
 
-                var summary = r.区间费用 == null || r.区间费用.Count == 0
-                    ? "无区间"
-                    : $"首重 {r.区间费用[0].首重重量:0.##}kg={r.区间费用[0].首重费用:0.##}元，续重 {r.区间费用[0].续重重量:0.##}kg={r.区间费用[0].续重费用:0.##}元" +
-                      (r.区间费用.Count > 1 ? $"（共 {r.区间费用.Count} 段）" : "");
+                var summary = ExpressTool.ExplainRuleSummary(r);
 
                 return new RuleDisplayRow
                 {

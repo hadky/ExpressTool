@@ -738,11 +738,10 @@ namespace ExpressTools.Tests
             {
                 try
                 {
-                    foreach (var key in new[] { "flat_plus_extra", "first1_extra1", "half_kg", "remote_perkg" })
+                    foreach (var preset in ExpressTools.UI.Dialogs.RateRuleEditorForm.AllPresets)
                     {
                         using var dlg = new ExpressTools.UI.Dialogs.RateRuleEditorForm(null, new[] { "测试快递" }, new[] { "测试表" });
-                        dlg.ApplyPreset(key);
-                        // 必须成功实例化且不抛异常
+                        dlg.ApplyPreset(preset.Key);
                     }
                 }
                 catch (Exception ex)
@@ -854,6 +853,47 @@ namespace ExpressTools.Tests
             Assert.Equal(2.5m, ExpressTools.helper.AppHelpers.ToDecimalSafe("2.5kg"));
             Assert.Equal(1234.56m, ExpressTools.helper.AppHelpers.ToDecimalSafe("1,234.56元"));
             Assert.Equal(0m, ExpressTools.helper.AppHelpers.ToDecimalSafe("无效文本"));
+        }
+
+        [Fact]
+        public void ExpressTool_ExplainRulePlainChinese_And_Summary_DescribeAllModes()
+        {
+            var rule = new Express
+            {
+                快递公司名称 = "测试快递",
+                省份 = "广东",
+                区间费用 = new List<区间费用>
+                {
+                    new() { 重量区间 = 1m, 首重重量 = 1m, 首重费用 = 1.8m, 续重重量 = 0m, 续重费用 = 0m },
+                    new() { 重量区间 = 3m, 首重重量 = 1m, 首重费用 = 2.0m, 续重重量 = 1m, 续重费用 = 1.0m },
+                    new()
+                    {
+                        重量区间 = 9999m,
+                        首重重量 = 0m,
+                        首重费用 = 3.09m,
+                        续重重量 = 1m,
+                        续重费用 = 0.69m,
+                        加收规则列表 = new List<加收规则明细>
+                        {
+                            new() { 起始重量 = 0m, 结束重量 = 5m, 加收金额 = 0.3m, 按公斤加收 = false },
+                            new() { 起始重量 = 10m, 结束重量 = null, 加收金额 = 2m, 按公斤加收 = true }
+                        }
+                    }
+                }
+            };
+
+            var summary = ExpressTool.ExplainRuleSummary(rule);
+            Assert.Contains("一口价1.8元", summary);
+            Assert.Contains("起步3.09元+全重每1kg 0.69元", summary);
+            Assert.Contains("含加收", summary);
+
+            var plain = ExpressTool.ExplainRulePlainChinese(rule, includeSamplePrices: true);
+            Assert.Contains("一口价 1.8 元", plain);
+            Assert.Contains("首重 1kg = 2 元", plain);
+            Assert.Contains("起步操作费 3.09 元", plain);
+            Assert.Contains("每票固定额外加收 0.3 元", plain);
+            Assert.Contains("按整公斤每 kg 额外加收 2 元", plain);
+            Assert.Contains("常用重量速览：", plain);
         }
     }
 }
