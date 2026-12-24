@@ -20,6 +20,8 @@ namespace ExpressTools
         private readonly SemaphoreSlim _writeLock = new(1, 1);
         private bool _disposed;
 
+        public string DatabaseFilePath { get; }
+
         private static readonly IReadOnlyDictionary<string, string> SortColumnWhitelist =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -99,6 +101,7 @@ namespace ExpressTools
                 throw new ArgumentException("数据库路径不能为空", nameof(dbPath));
 
             var fullPath = Path.GetFullPath(dbPath);
+            DatabaseFilePath = fullPath;
             var dir = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
@@ -170,6 +173,42 @@ namespace ExpressTools
                     CREATE INDEX IF NOT EXISTS idx_express_status ON express_info (Status);
                     CREATE INDEX IF NOT EXISTS idx_express_branch ON express_info (BranchName);
                     CREATE INDEX IF NOT EXISTS idx_express_chargeable_amount ON express_info (ChargeableAmount);
+
+                    CREATE TABLE IF NOT EXISTS sku_weight_standards (
+                        ProductInfo TEXT PRIMARY KEY NOT NULL,
+                        StandardWeightKg REAL NOT NULL DEFAULT 0,
+                        SampleCount INTEGER NOT NULL DEFAULT 0,
+                        MedianWeightKg REAL NOT NULL DEFAULT 0,
+                        MinWeightKg REAL NOT NULL DEFAULT 0,
+                        MaxWeightKg REAL NOT NULL DEFAULT 0,
+                        IsLocked INTEGER NOT NULL DEFAULT 0,
+                        UpdatedAt INTEGER NOT NULL DEFAULT 0,
+                        Remark TEXT
+                    );
+
+                    CREATE TABLE IF NOT EXISTS dispute_records (
+                        Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        TrackingId TEXT NOT NULL,
+                        EntityName TEXT,
+                        Province TEXT,
+                        City TEXT,
+                        ProductInfo TEXT,
+                        Category TEXT NOT NULL DEFAULT '资费多收',
+                        BillAmount REAL NOT NULL DEFAULT 0,
+                        CalculatedAmount REAL NOT NULL DEFAULT 0,
+                        ClaimAmount REAL NOT NULL DEFAULT 0,
+                        ActualRecovered REAL NOT NULL DEFAULT 0,
+                        Evidence TEXT,
+                        Status TEXT NOT NULL DEFAULT 'Pending',
+                        BillDate INTEGER,
+                        CreatedAt INTEGER NOT NULL DEFAULT 0,
+                        UpdatedAt INTEGER NOT NULL DEFAULT 0,
+                        Remark TEXT,
+                        UNIQUE(TrackingId, Category)
+                    );
+
+                    CREATE INDEX IF NOT EXISTS idx_dispute_status ON dispute_records (Status);
+                    CREATE INDEX IF NOT EXISTS idx_dispute_tracking ON dispute_records (TrackingId);
                 ";
                 cmd.ExecuteNonQuery();
             }
@@ -1099,6 +1138,689 @@ namespace ExpressTools
                 default:
                     return null;
             }
+        }
+
+        #endregion
+
+        #region SKU 标准重量库
+
+        public int GetTotalRecordCount()
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(1) FROM express_info;";
+            var obj = cmd.ExecuteScalar();
+            return obj != null && obj != DBNull.Value ? Convert.ToInt32(obj) : 0;
+        }
+
+        public Dictionary<string, SkuWeightStandard> GetSkuWeightMap()
+        {
+            var map = new Dictionary<string, SkuWeightStandard>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in GetAllSkuWeightStandards())
+            {
+                if (!string.IsNullOrWhiteSpace(item.ProductInfo))
+                    map[item.ProductInfo.Trim()] = item;
+            }
+            return map;
+        }
+
+        public List<SkuWeightStandard> GetAllSkuWeightStandards(string keyword = null)
+        {
+            var list = new List<SkuWeightStandard>();
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            if (string.IsNullOrWhiteSpace(keyword))
+            {
+                cmd.CommandText = @"
+                    SELECT ProductInfo, StandardWeightKg, SampleCount, MedianWeightKg, MinWeightKg, MaxWeightKg, IsLocked, UpdatedAt, Remark
+                    FROM sku_weight_standards
+                    ORDER BY IsLocked DESC, SampleCount DESC, ProductInfo ASC;";
+            }
+            else
+            {
+                cmd.CommandText = @"
+                    SELECT ProductInfo, StandardWeightKg, SampleCount, MedianWeightKg, MinWeightKg, MaxWeightKg, IsLocked, UpdatedAt, Remark
+                    FROM sku_weight_standards
+                    WHERE ProductInfo LIKE @kw OR Remark LIKE @kw
+                    ORDER BY IsLocked DESC, SampleCount DESC, ProductInfo ASC;";
+                cmd.Parameters.AddWithValue("@kw", $"%{keyword.Trim()}%");
+            }
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new SkuWeightStandard
+                {
+                    ProductInfo = reader.GetString(0),
+                    StandardWeightKg = Convert.ToDecimal(reader.GetValue(1)),
+                    SampleCount = reader.GetInt32(2),
+                    MedianWeightKg = Convert.ToDecimal(reader.GetValue(3)),
+                    MinWeightKg = Convert.ToDecimal(reader.GetValue(4)),
+                    MaxWeightKg = Convert.ToDecimal(reader.GetValue(5)),
+                    IsLocked = reader.GetInt32(6) != 0,
+                    UpdatedAt = ReadNullableDateTime(reader, 7) ?? DateTime.Now,
+                    Remark = reader.IsDBNull(8) ? string.Empty : reader.GetString(8)
+                });
+            }
+            return list;
+        }
+
+        public void UpsertSkuWeightStandard(SkuWeightStandard item)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.ProductInfo))
+                return;
+
+            var name = item.ProductInfo.Trim();
+            var nowTicks = DateTime.Now.Ticks;
+            _writeLock.Wait();
+            try
+            {
+                using var conn = OpenConnection();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = @"
+                    INSERT INTO sku_weight_standards (
+                        ProductInfo, StandardWeightKg, SampleCount, MedianWeightKg, MinWeightKg, MaxWeightKg, IsLocked, UpdatedAt, Remark
+                    ) VALUES (
+                        @ProductInfo, @StandardWeightKg, @SampleCount, @MedianWeightKg, @MinWeightKg, @MaxWeightKg, @IsLocked, @UpdatedAt, @Remark
+                    )
+                    ON CONFLICT(ProductInfo) DO UPDATE SET
+                        StandardWeightKg = excluded.StandardWeightKg,
+                        SampleCount = excluded.SampleCount,
+                        MedianWeightKg = excluded.MedianWeightKg,
+                        MinWeightKg = excluded.MinWeightKg,
+                        MaxWeightKg = excluded.MaxWeightKg,
+                        IsLocked = excluded.IsLocked,
+                        UpdatedAt = excluded.UpdatedAt,
+                        Remark = excluded.Remark;";
+                cmd.Parameters.AddWithValue("@ProductInfo", name);
+                cmd.Parameters.AddWithValue("@StandardWeightKg", (double)item.StandardWeightKg);
+                cmd.Parameters.AddWithValue("@SampleCount", item.SampleCount);
+                cmd.Parameters.AddWithValue("@MedianWeightKg", (double)item.MedianWeightKg);
+                cmd.Parameters.AddWithValue("@MinWeightKg", (double)item.MinWeightKg);
+                cmd.Parameters.AddWithValue("@MaxWeightKg", (double)item.MaxWeightKg);
+                cmd.Parameters.AddWithValue("@IsLocked", item.IsLocked ? 1 : 0);
+                cmd.Parameters.AddWithValue("@UpdatedAt", nowTicks);
+                cmd.Parameters.AddWithValue("@Remark", item.Remark ?? string.Empty);
+                cmd.ExecuteNonQuery();
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
+        }
+
+        public void DeleteSkuWeightStandard(string productInfo)
+        {
+            if (string.IsNullOrWhiteSpace(productInfo))
+                return;
+
+            _writeLock.Wait();
+            try
+            {
+                using var conn = OpenConnection();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "DELETE FROM sku_weight_standards WHERE ProductInfo = @p;";
+                cmd.Parameters.AddWithValue("@p", productInfo.Trim());
+                cmd.ExecuteNonQuery();
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
+        }
+
+        /// <summary>
+        /// 从内部单号台账一键聚合生成 SKU 标准重量档案（已人工锁定的标准重不会被覆盖）
+        /// </summary>
+        public (int Added, int Updated, int LockedSkipped) RebuildSkuWeightStandardsFromLedger()
+        {
+            var grouped = new Dictionary<string, List<decimal>>(StringComparer.OrdinalIgnoreCase);
+            using (var conn = OpenConnection())
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+                    SELECT ProductInfo, Weight, ChargeableWeight
+                    FROM express_info
+                    WHERE ProductInfo IS NOT NULL AND TRIM(ProductInfo) <> ''
+                      AND (Weight > 0 OR ChargeableWeight > 0);";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    var prod = reader.GetString(0).Trim();
+                    if (string.IsNullOrEmpty(prod)) continue;
+
+                    decimal w = reader.IsDBNull(1) ? 0m : Convert.ToDecimal(reader.GetValue(1));
+                    decimal cw = reader.IsDBNull(2) ? 0m : Convert.ToDecimal(reader.GetValue(2));
+                    decimal pick = w > 0m ? w : cw;
+                    if (pick <= 0m) continue;
+                    // 混合克/千克归一化
+                    decimal gramThreshold = Config.GramToKgThreshold > 0m ? Config.GramToKgThreshold : 100m;
+                    if (pick > gramThreshold) pick /= 1000m;
+
+                    if (!grouped.TryGetValue(prod, out var list))
+                    {
+                        list = new List<decimal>();
+                        grouped[prod] = list;
+                    }
+                    list.Add(Math.Round(pick, 3));
+                }
+            }
+
+            if (grouped.Count == 0)
+                return (0, 0, 0);
+
+            int added = 0, updated = 0, lockedSkipped = 0;
+            var existingMap = GetSkuWeightMap();
+            var nowTicks = DateTime.Now.Ticks;
+
+            _writeLock.Wait();
+            try
+            {
+                using var conn = OpenConnection();
+                using var tx = conn.BeginTransaction();
+                using var upsertCmd = conn.CreateCommand();
+                upsertCmd.Transaction = tx;
+                upsertCmd.CommandText = @"
+                    INSERT INTO sku_weight_standards (
+                        ProductInfo, StandardWeightKg, SampleCount, MedianWeightKg, MinWeightKg, MaxWeightKg, IsLocked, UpdatedAt, Remark
+                    ) VALUES (
+                        @ProductInfo, @StandardWeightKg, @SampleCount, @MedianWeightKg, @MinWeightKg, @MaxWeightKg, @IsLocked, @UpdatedAt, @Remark
+                    )
+                    ON CONFLICT(ProductInfo) DO UPDATE SET
+                        StandardWeightKg = CASE WHEN sku_weight_standards.IsLocked = 1 THEN sku_weight_standards.StandardWeightKg ELSE excluded.StandardWeightKg END,
+                        SampleCount = excluded.SampleCount,
+                        MedianWeightKg = excluded.MedianWeightKg,
+                        MinWeightKg = excluded.MinWeightKg,
+                        MaxWeightKg = excluded.MaxWeightKg,
+                        UpdatedAt = excluded.UpdatedAt;";
+
+                var pProd = upsertCmd.Parameters.Add("@ProductInfo", SqliteType.Text);
+                var pStd = upsertCmd.Parameters.Add("@StandardWeightKg", SqliteType.Real);
+                var pCnt = upsertCmd.Parameters.Add("@SampleCount", SqliteType.Integer);
+                var pMed = upsertCmd.Parameters.Add("@MedianWeightKg", SqliteType.Real);
+                var pMin = upsertCmd.Parameters.Add("@MinWeightKg", SqliteType.Real);
+                var pMax = upsertCmd.Parameters.Add("@MaxWeightKg", SqliteType.Real);
+                var pLock = upsertCmd.Parameters.Add("@IsLocked", SqliteType.Integer);
+                var pUpd = upsertCmd.Parameters.Add("@UpdatedAt", SqliteType.Integer);
+                var pRem = upsertCmd.Parameters.Add("@Remark", SqliteType.Text);
+
+                foreach (var kv in grouped)
+                {
+                    var weights = kv.Value;
+                    weights.Sort();
+                    int n = weights.Count;
+                    decimal median = n % 2 == 1
+                        ? weights[n / 2]
+                        : Math.Round((weights[n / 2 - 1] + weights[n / 2]) / 2m, 3);
+
+                    bool exists = existingMap.TryGetValue(kv.Key, out var old);
+                    bool isLocked = exists && old.IsLocked;
+
+                    pProd.Value = kv.Key;
+                    pStd.Value = (double)(isLocked ? old.StandardWeightKg : median);
+                    pCnt.Value = n;
+                    pMed.Value = (double)median;
+                    pMin.Value = (double)weights[0];
+                    pMax.Value = (double)weights[n - 1];
+                    pLock.Value = isLocked ? 1 : 0;
+                    pUpd.Value = nowTicks;
+                    pRem.Value = exists ? (old.Remark ?? string.Empty) : "台账自动聚合";
+                    upsertCmd.ExecuteNonQuery();
+
+                    if (!exists) added++;
+                    else if (isLocked) lockedSkipped++;
+                    else updated++;
+                }
+
+                tx.Commit();
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
+
+            return (added, updated, lockedSkipped);
+        }
+
+        #endregion
+
+        #region 申诉核减争议追踪
+
+        public (int Added, int Updated) UpsertDisputeRecords(IEnumerable<DisputeRecord> items)
+        {
+            if (items == null) return (0, 0);
+            var list = items.Where(x => x != null && !string.IsNullOrWhiteSpace(x.TrackingId)).ToList();
+            if (list.Count == 0) return (0, 0);
+
+            int added = 0, updated = 0;
+            var nowTicks = DateTime.Now.Ticks;
+
+            _writeLock.Wait();
+            try
+            {
+                using var conn = OpenConnection();
+                using var tx = conn.BeginTransaction();
+
+                // 读取已存在的 (TrackingId|Category) -> Status
+                var existingKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                using (var qCmd = conn.CreateCommand())
+                {
+                    qCmd.Transaction = tx;
+                    qCmd.CommandText = "SELECT TrackingId, Category, Status FROM dispute_records;";
+                    using var reader = qCmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        var key = $"{reader.GetString(0)}|{reader.GetString(1)}";
+                        existingKeys[key] = reader.GetString(2);
+                    }
+                }
+
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = @"
+                    INSERT INTO dispute_records (
+                        TrackingId, EntityName, Province, City, ProductInfo, Category,
+                        BillAmount, CalculatedAmount, ClaimAmount, ActualRecovered,
+                        Evidence, Status, BillDate, CreatedAt, UpdatedAt, Remark
+                    ) VALUES (
+                        @TrackingId, @EntityName, @Province, @City, @ProductInfo, @Category,
+                        @BillAmount, @CalculatedAmount, @ClaimAmount, @ActualRecovered,
+                        @Evidence, @Status, @BillDate, @CreatedAt, @UpdatedAt, @Remark
+                    )
+                    ON CONFLICT(TrackingId, Category) DO UPDATE SET
+                        EntityName = excluded.EntityName,
+                        Province = excluded.Province,
+                        City = excluded.City,
+                        ProductInfo = excluded.ProductInfo,
+                        BillAmount = excluded.BillAmount,
+                        CalculatedAmount = excluded.CalculatedAmount,
+                        ClaimAmount = excluded.ClaimAmount,
+                        Evidence = excluded.Evidence,
+                        BillDate = excluded.BillDate,
+                        UpdatedAt = excluded.UpdatedAt
+                    WHERE dispute_records.Status = 'Pending';";
+
+                var pTrack = cmd.Parameters.Add("@TrackingId", SqliteType.Text);
+                var pEnt = cmd.Parameters.Add("@EntityName", SqliteType.Text);
+                var pProv = cmd.Parameters.Add("@Province", SqliteType.Text);
+                var pCity = cmd.Parameters.Add("@City", SqliteType.Text);
+                var pProd = cmd.Parameters.Add("@ProductInfo", SqliteType.Text);
+                var pCat = cmd.Parameters.Add("@Category", SqliteType.Text);
+                var pBill = cmd.Parameters.Add("@BillAmount", SqliteType.Real);
+                var pCalc = cmd.Parameters.Add("@CalculatedAmount", SqliteType.Real);
+                var pClaim = cmd.Parameters.Add("@ClaimAmount", SqliteType.Real);
+                var pRec = cmd.Parameters.Add("@ActualRecovered", SqliteType.Real);
+                var pEv = cmd.Parameters.Add("@Evidence", SqliteType.Text);
+                var pStat = cmd.Parameters.Add("@Status", SqliteType.Text);
+                var pBillDate = cmd.Parameters.Add("@BillDate", SqliteType.Integer);
+                var pCreated = cmd.Parameters.Add("@CreatedAt", SqliteType.Integer);
+                var pUpdated = cmd.Parameters.Add("@UpdatedAt", SqliteType.Integer);
+                var pRemark = cmd.Parameters.Add("@Remark", SqliteType.Text);
+
+                foreach (var item in list)
+                {
+                    var cat = string.IsNullOrWhiteSpace(item.Category) ? "资费多收" : item.Category.Trim();
+                    var track = item.TrackingId.Trim();
+                    var key = $"{track}|{cat}";
+
+                    pTrack.Value = track;
+                    pEnt.Value = item.EntityName ?? string.Empty;
+                    pProv.Value = item.Province ?? string.Empty;
+                    pCity.Value = item.City ?? string.Empty;
+                    pProd.Value = item.ProductInfo ?? string.Empty;
+                    pCat.Value = cat;
+                    pBill.Value = (double)item.BillAmount;
+                    pCalc.Value = (double)item.CalculatedAmount;
+                    pClaim.Value = (double)item.ClaimAmount;
+                    pRec.Value = (double)item.ActualRecovered;
+                    pEv.Value = item.Evidence ?? string.Empty;
+                    pStat.Value = string.IsNullOrWhiteSpace(item.Status) ? DisputeRecord.StatusPending : item.Status;
+                    pBillDate.Value = item.BillDate.HasValue ? item.BillDate.Value.Ticks : DBNull.Value;
+                    pCreated.Value = nowTicks;
+                    pUpdated.Value = nowTicks;
+                    pRemark.Value = item.Remark ?? string.Empty;
+
+                    int rows = cmd.ExecuteNonQuery();
+                    if (!existingKeys.ContainsKey(key))
+                    {
+                        added++;
+                        existingKeys[key] = item.Status ?? DisputeRecord.StatusPending;
+                    }
+                    else if (rows > 0)
+                    {
+                        updated++;
+                    }
+                }
+
+                tx.Commit();
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
+
+            return (added, updated);
+        }
+
+        public List<DisputeRecord> QueryDisputeRecords(string statusFilter = null, string keyword = null)
+        {
+            var list = new List<DisputeRecord>();
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            var sb = new StringBuilder(@"
+                SELECT Id, TrackingId, EntityName, Province, City, ProductInfo, Category,
+                       BillAmount, CalculatedAmount, ClaimAmount, ActualRecovered,
+                       Evidence, Status, BillDate, CreatedAt, UpdatedAt, Remark
+                FROM dispute_records WHERE 1=1 ");
+
+            if (!string.IsNullOrWhiteSpace(statusFilter) && !string.Equals(statusFilter, "All", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.Append(" AND Status = @st ");
+                cmd.Parameters.AddWithValue("@st", statusFilter.Trim());
+            }
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                sb.Append(" AND (TrackingId LIKE @kw OR EntityName LIKE @kw OR ProductInfo LIKE @kw OR Category LIKE @kw OR Evidence LIKE @kw) ");
+                cmd.Parameters.AddWithValue("@kw", $"%{keyword.Trim()}%");
+            }
+            sb.Append(" ORDER BY CASE WHEN Status='Pending' THEN 0 ELSE 1 END, ClaimAmount DESC, Id DESC;");
+            cmd.CommandText = sb.ToString();
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new DisputeRecord
+                {
+                    Id = reader.GetInt64(0),
+                    TrackingId = reader.GetString(1),
+                    EntityName = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                    Province = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                    City = reader.IsDBNull(4) ? string.Empty : reader.GetString(4),
+                    ProductInfo = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                    Category = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
+                    BillAmount = Convert.ToDecimal(reader.GetValue(7)),
+                    CalculatedAmount = Convert.ToDecimal(reader.GetValue(8)),
+                    ClaimAmount = Convert.ToDecimal(reader.GetValue(9)),
+                    ActualRecovered = Convert.ToDecimal(reader.GetValue(10)),
+                    Evidence = reader.IsDBNull(11) ? string.Empty : reader.GetString(11),
+                    Status = reader.IsDBNull(12) ? DisputeRecord.StatusPending : reader.GetString(12),
+                    BillDate = ReadNullableDateTime(reader, 13),
+                    CreatedAt = ReadNullableDateTime(reader, 14) ?? DateTime.Now,
+                    UpdatedAt = ReadNullableDateTime(reader, 15) ?? DateTime.Now,
+                    Remark = reader.IsDBNull(16) ? string.Empty : reader.GetString(16)
+                });
+            }
+            return list;
+        }
+
+        public int UpdateDisputeStatus(IEnumerable<long> ids, string status, decimal? actualRecovered = null, string remark = null)
+        {
+            var idList = ids?.Distinct().ToList();
+            if (idList == null || idList.Count == 0) return 0;
+
+            var nowTicks = DateTime.Now.Ticks;
+            _writeLock.Wait();
+            try
+            {
+                using var conn = OpenConnection();
+                using var tx = conn.BeginTransaction();
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+
+                if (status == DisputeRecord.StatusRecovered && actualRecovered.HasValue)
+                {
+                    cmd.CommandText = "UPDATE dispute_records SET Status = @st, ActualRecovered = @rec, Remark = COALESCE(@rem, Remark), UpdatedAt = @upd WHERE Id = @id;";
+                    cmd.Parameters.AddWithValue("@rec", (double)actualRecovered.Value);
+                }
+                else if (status == DisputeRecord.StatusRecovered)
+                {
+                    cmd.CommandText = "UPDATE dispute_records SET Status = @st, ActualRecovered = ClaimAmount, Remark = COALESCE(@rem, Remark), UpdatedAt = @upd WHERE Id = @id;";
+                }
+                else
+                {
+                    cmd.CommandText = "UPDATE dispute_records SET Status = @st, ActualRecovered = 0, Remark = COALESCE(@rem, Remark), UpdatedAt = @upd WHERE Id = @id;";
+                }
+
+                cmd.Parameters.AddWithValue("@st", status);
+                cmd.Parameters.AddWithValue("@rem", string.IsNullOrWhiteSpace(remark) ? DBNull.Value : remark.Trim());
+                cmd.Parameters.AddWithValue("@upd", nowTicks);
+                var pId = cmd.Parameters.Add("@id", SqliteType.Integer);
+
+                int updated = 0;
+                foreach (var id in idList)
+                {
+                    pId.Value = id;
+                    updated += cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+                return updated;
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
+        }
+
+        public int DeleteDisputeRecords(IEnumerable<long> ids)
+        {
+            var idList = ids?.Distinct().ToList();
+            if (idList == null || idList.Count == 0) return 0;
+
+            _writeLock.Wait();
+            try
+            {
+                using var conn = OpenConnection();
+                using var tx = conn.BeginTransaction();
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "DELETE FROM dispute_records WHERE Id = @id;";
+                var pId = cmd.Parameters.Add("@id", SqliteType.Integer);
+                int deleted = 0;
+                foreach (var id in idList)
+                {
+                    pId.Value = id;
+                    deleted += cmd.ExecuteNonQuery();
+                }
+                tx.Commit();
+                return deleted;
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
+        }
+
+        public DisputeSummary GetDisputeSummary()
+        {
+            var summary = new DisputeSummary();
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT Status, COUNT(1), COALESCE(SUM(ClaimAmount), 0), COALESCE(SUM(ActualRecovered), 0)
+                FROM dispute_records
+                GROUP BY Status;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var st = reader.IsDBNull(0) ? DisputeRecord.StatusPending : reader.GetString(0);
+                int cnt = reader.GetInt32(1);
+                decimal claim = Convert.ToDecimal(reader.GetValue(2));
+                decimal rec = Convert.ToDecimal(reader.GetValue(3));
+
+                summary.TotalCount += cnt;
+                summary.TotalClaimAmount += claim;
+                summary.TotalRecoveredAmount += rec;
+
+                if (st == DisputeRecord.StatusRecovered) summary.RecoveredCount += cnt;
+                else if (st == DisputeRecord.StatusRejected) summary.RejectedCount += cnt;
+                else
+                {
+                    summary.PendingCount += cnt;
+                    summary.PendingClaimAmount += claim;
+                }
+            }
+            return summary;
+        }
+
+        #endregion
+
+        #region 经营看板与模拟测算查询
+
+        public (
+            List<MonthlyTrendStat> Monthly,
+            List<DimensionAnalyticsStat> Companies,
+            List<DimensionAnalyticsStat> Provinces,
+            List<DimensionAnalyticsStat> TopCostSkus) GetAnalyticsSnapshot(int recentMonths = 12)
+        {
+            var monthMap = new Dictionary<string, MonthlyTrendStat>(StringComparer.Ordinal);
+            var companyMap = new Dictionary<string, DimensionAnalyticsStat>(StringComparer.OrdinalIgnoreCase);
+            var provinceMap = new Dictionary<string, DimensionAnalyticsStat>(StringComparer.OrdinalIgnoreCase);
+            var skuMap = new Dictionary<string, DimensionAnalyticsStat>(StringComparer.OrdinalIgnoreCase);
+
+            DateTime? cutoff = recentMonths > 0
+                ? new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1).AddMonths(-(recentMonths - 1))
+                : null;
+
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT CreateTime, ExpressCompany, BranchName, ToProvince, ProductInfo, ChargeableAmount, CalculatedFee
+                FROM express_info;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var dt = ReadNullableDateTime(reader, 0);
+                if (cutoff.HasValue && (!dt.HasValue || dt.Value < cutoff.Value))
+                    continue;
+
+                var ym = dt.HasValue ? dt.Value.ToString("yyyy-MM") : "未知日期";
+                var comp = reader.IsDBNull(1) ? string.Empty : reader.GetString(1).Trim();
+                if (string.IsNullOrEmpty(comp))
+                    comp = reader.IsDBNull(2) ? string.Empty : reader.GetString(2).Trim();
+                if (string.IsNullOrEmpty(comp)) comp = "未标注快递";
+
+                var prov = reader.IsDBNull(3) ? string.Empty : reader.GetString(3).Trim();
+                if (string.IsNullOrEmpty(prov)) prov = "未知省份";
+
+                var prod = reader.IsDBNull(4) ? string.Empty : reader.GetString(4).Trim();
+                decimal bill = reader.IsDBNull(5) ? 0m : Convert.ToDecimal(reader.GetValue(5));
+                decimal calc = reader.IsDBNull(6) ? 0m : Convert.ToDecimal(reader.GetValue(6));
+                bool isOver = bill > 0m && calc > 0m && bill - calc > 0.01m;
+                decimal over = isOver ? bill - calc : 0m;
+
+                if (!monthMap.TryGetValue(ym, out var m))
+                {
+                    m = new MonthlyTrendStat { YearMonth = ym };
+                    monthMap[ym] = m;
+                }
+                m.OrderCount++;
+                m.TotalBillAmount += bill;
+                m.TotalCalculatedAmount += calc;
+                if (isOver) { m.OverchargeCount++; m.OverchargeAmount += over; }
+
+                AccumulateDimension(companyMap, comp, bill, isOver, over);
+                AccumulateDimension(provinceMap, prov, bill, isOver, over);
+                if (!string.IsNullOrEmpty(prod) && bill > 0m)
+                    AccumulateDimension(skuMap, prod, bill, isOver, over);
+            }
+
+            var monthly = monthMap.Values.Where(x => x.YearMonth != "未知日期")
+                .OrderBy(x => x.YearMonth)
+                .ToList();
+            if (recentMonths > 0 && monthly.Count > recentMonths)
+                monthly = monthly.Skip(monthly.Count - recentMonths).ToList();
+
+            var companies = companyMap.Values
+                .OrderByDescending(x => x.OrderCount)
+                .ThenByDescending(x => x.TotalBillAmount)
+                .Take(20)
+                .ToList();
+
+            var provinces = provinceMap.Values
+                .OrderByDescending(x => x.OrderCount)
+                .ThenByDescending(x => x.TotalBillAmount)
+                .Take(10)
+                .ToList();
+
+            var skus = skuMap.Values
+                .Where(x => x.OrderCount >= 2)
+                .OrderByDescending(x => x.AvgUnitPrice)
+                .ThenByDescending(x => x.OrderCount)
+                .Take(15)
+                .ToList();
+
+            return (monthly, companies, provinces, skus);
+        }
+
+        private static void AccumulateDimension(
+            Dictionary<string, DimensionAnalyticsStat> map,
+            string key,
+            decimal billAmount,
+            bool isOvercharge,
+            decimal overchargeAmount)
+        {
+            if (!map.TryGetValue(key, out var item))
+            {
+                item = new DimensionAnalyticsStat { Name = key };
+                map[key] = item;
+            }
+            item.OrderCount++;
+            item.TotalBillAmount += billAmount;
+            if (isOvercharge)
+            {
+                item.OverchargeCount++;
+                item.OverchargeAmount += overchargeAmount;
+            }
+        }
+
+        public List<string> GetAvailableMonths()
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT DISTINCT CreateTime FROM express_info WHERE CreateTime IS NOT NULL;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var dt = ReadNullableDateTime(reader, 0);
+                if (dt.HasValue)
+                    set.Add(dt.Value.ToString("yyyy-MM"));
+            }
+            return set.OrderByDescending(x => x).ToList();
+        }
+
+        public List<ExpressInfo> GetLedgerRecordsForSimulation(string yearMonth = null, int maxRows = 50000)
+        {
+            var list = new List<ExpressInfo>();
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT ExpressNumId, ToProvince, ToCity, Weight, ChargeableWeight, ChargeableAmount, CreateTime
+                FROM express_info
+                WHERE (ToProvince IS NOT NULL AND TRIM(ToProvince) <> '')
+                  AND (Weight > 0 OR ChargeableWeight > 0);";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read() && list.Count < maxRows)
+            {
+                var dt = ReadNullableDateTime(reader, 6);
+                if (!string.IsNullOrWhiteSpace(yearMonth) && yearMonth != "全部月份")
+                {
+                    if (!dt.HasValue || dt.Value.ToString("yyyy-MM") != yearMonth)
+                        continue;
+                }
+
+                list.Add(new ExpressInfo
+                {
+                    ExpressNumId = reader.GetString(0),
+                    ToProvince = reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                    ToCity = reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                    Weight = reader.IsDBNull(3) ? 0m : Convert.ToDecimal(reader.GetValue(3)),
+                    ChargeableWeight = reader.IsDBNull(4) ? 0m : Convert.ToDecimal(reader.GetValue(4)),
+                    ChargeableAmount = reader.IsDBNull(5) ? 0m : Convert.ToDecimal(reader.GetValue(5)),
+                    CreateTime = dt
+                });
+            }
+            return list;
         }
 
         #endregion

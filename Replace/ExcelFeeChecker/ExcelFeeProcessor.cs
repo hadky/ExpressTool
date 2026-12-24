@@ -26,6 +26,8 @@ namespace ExpressTools.ExcelFeeChecker
         private static readonly string[] SkipHeaderKeywords = { "逆向目的地", "退改", "拦截" };
         private static readonly string[] StandardResultHeaders = { "核对重量", "核对价格", "差价", "提示", "运算方法" };
         private static readonly string[] BranchResultHeaders = { "计费重量", "账单价格", "运算方法" };
+        private static readonly string[] BranchProfitResultHeaders = { "计费重量", "账单价格", "运算方法", "总部成本", "单票毛利" };
+        private static readonly string[] CancelledStatusKeywords = { "退货", "退件", "拦截", "已取消", "取消", "关闭" };
 
         private static bool ShouldSkipSheet(string sheetName)
         {
@@ -51,6 +53,15 @@ namespace ExpressTools.ExcelFeeChecker
         public async Task<ReconcileBatchReport> ProcessExcelFilesAsync(
             string folderPath,
             bool isBranch,
+            CancellationToken cancellationToken = default)
+        {
+            return await ProcessExcelFilesAsync(folderPath, isBranch, costEntityName: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        public async Task<ReconcileBatchReport> ProcessExcelFilesAsync(
+            string folderPath,
+            bool isBranch,
+            string costEntityName,
             CancellationToken cancellationToken = default)
         {
             var batchReport = new ReconcileBatchReport { IsBranchMode = isBranch };
@@ -86,8 +97,11 @@ namespace ExpressTools.ExcelFeeChecker
                         return;
                     }
 
-                    // 批次级低密度重量缓存（同网点同产品只查询一次）
+                    // 批次级低密度重量缓存、SKU标准重量库、重复单号集合
                     var lowDenseCache = new Dictionary<(string Branch, string Product), (decimal Weight, string Detail)>();
+                    var skuStandardMap = _db?.GetSkuWeightMap() ?? new Dictionary<string, SkuWeightStandard>(StringComparer.OrdinalIgnoreCase);
+                    int ledgerTotalCount = _db?.GetTotalRecordCount() ?? 0;
+                    var seenTrackingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                     // 自动备份目录（仅在开启自动备份且确实有文件需要处理时按需创建）
                     string backupDir = Config.AutoBackupBeforeReconcile
@@ -112,7 +126,9 @@ namespace ExpressTools.ExcelFeeChecker
                         }
 
                         _logMessage($"[{processedFiles + 1}/{totalFiles}] 正在处理 {filename}");
-                        var fileReport = ProcessSingleFile(new FileInfo(filename), filename, folderPath, backupDir, isBranch, lowDenseCache, cancellationToken);
+                        var fileReport = ProcessSingleFile(
+                            new FileInfo(filename), filename, folderPath, backupDir, isBranch, costEntityName,
+                            lowDenseCache, skuStandardMap, ledgerTotalCount, seenTrackingIds, cancellationToken);
                         if (fileReport != null)
                         {
                             batchReport.MergeFrom(fileReport);
@@ -123,7 +139,7 @@ namespace ExpressTools.ExcelFeeChecker
                         _progressUpdate(processedFiles, totalFiles);
                     }
 
-                    _logMessage($"所有文件处理完成（共核对 {batchReport.TotalRows:N0} 票，发现多收/差价 {batchReport.OverchargeRows:N0} 票，未匹配规则 {batchReport.UnmatchedRows:N0} 票，可追回差价 {batchReport.TotalOverchargeAmount:N2} 元）");
+                    _logMessage($"所有文件处理完成（共核对 {batchReport.TotalRows:N0} 票，发现多收/差价 {batchReport.OverchargeRows:N0} 票，重复 {batchReport.DuplicateRows:N0} 票，退件错收 {batchReport.CancelledChargeRows:N0} 票，幽灵单号 {batchReport.GhostRows:N0} 票，未匹配规则 {batchReport.UnmatchedRows:N0} 票，可追回差价 {batchReport.TotalOverchargeAmount:N2} 元）");
                 }, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -143,7 +159,11 @@ namespace ExpressTools.ExcelFeeChecker
             string rootFolder,
             string backupDir,
             bool isBranch,
+            string costEntityName,
             Dictionary<(string Branch, string Product), (decimal Weight, string Detail)> lowDenseCache,
+            Dictionary<string, SkuWeightStandard> skuStandardMap,
+            int ledgerTotalCount,
+            HashSet<string> seenTrackingIds,
             CancellationToken cancellationToken)
         {
             var fileReport = new ReconcileBatchReport { IsBranchMode = isBranch };
@@ -171,7 +191,7 @@ namespace ExpressTools.ExcelFeeChecker
                         continue;
                     }
 
-                    if (ProcessKdWorksheet(sheet, filename, isBranch, lowDenseCache, fileReport, cancellationToken))
+                    if (ProcessKdWorksheet(sheet, filename, isBranch, costEntityName, lowDenseCache, skuStandardMap, ledgerTotalCount, seenTrackingIds, fileReport, cancellationToken))
                         modified = true;
 
                     _logMessage($"处理工作表完成: {sheet.Name}");
@@ -230,7 +250,11 @@ namespace ExpressTools.ExcelFeeChecker
             ExcelWorksheet worksheet,
             string filename,
             bool isBranch,
+            string costEntityName,
             Dictionary<(string Branch, string Product), (decimal Weight, string Detail)> lowDenseCache,
+            Dictionary<string, SkuWeightStandard> skuStandardMap,
+            int ledgerTotalCount,
+            HashSet<string> seenTrackingIds,
             ReconcileBatchReport fileReport,
             CancellationToken cancellationToken)
         {
@@ -272,6 +296,8 @@ namespace ExpressTools.ExcelFeeChecker
                 return false;
             }
 
+            bool calcGrossProfit = isBranch && !string.IsNullOrWhiteSpace(costEntityName);
+
             // 预加载当前工作表涉及的全部快递单号记录（消除逐行 N+1 查询）
             Dictionary<string, ExpressInfo> existingRecords = new(StringComparer.Ordinal);
             if (!isBranch && _db != null && indices.TryGetValue("ExpressNumId", out int numCol) && numCol >= 0 && numCol < effectiveCols)
@@ -286,7 +312,7 @@ namespace ExpressTools.ExcelFeeChecker
                 existingRecords = _db.GetExpressInfosByIds(ids);
             }
 
-            int addedColCount = isBranch ? 3 : 5;
+            int addedColCount = isBranch ? (calcGrossProfit ? 5 : 3) : 5;
             var headerRowData = new object[effectiveCols + addedColCount];
             for (int c = 0; c < effectiveCols; c++)
                 headerRowData[c] = headRow[c];
@@ -296,6 +322,11 @@ namespace ExpressTools.ExcelFeeChecker
                 headerRowData[effectiveCols] = "计费重量";
                 headerRowData[effectiveCols + 1] = "账单价格";
                 headerRowData[effectiveCols + 2] = "运算方法";
+                if (calcGrossProfit)
+                {
+                    headerRowData[effectiveCols + 3] = "总部成本";
+                    headerRowData[effectiveCols + 4] = "单票毛利";
+                }
             }
             else
             {
@@ -333,8 +364,9 @@ namespace ExpressTools.ExcelFeeChecker
                     continue;
 
                 var newRowData = ProcessDataRow(
-                    oldCells, effectiveCols, indices, isBranch, existingRecords,
-                    lowDenseCache, toUpdate, filename, worksheet.Name, r + 1, sheetSummary, fileReport);
+                    oldCells, effectiveCols, indices, isBranch, costEntityName, existingRecords,
+                    lowDenseCache, skuStandardMap, ledgerTotalCount, seenTrackingIds,
+                    toUpdate, filename, worksheet.Name, r + 1, sheetSummary, fileReport);
                 newRows.Add(newRowData);
 
                 if (r % 1000 == 0)
@@ -365,6 +397,8 @@ namespace ExpressTools.ExcelFeeChecker
             int count = headRow.Count;
             if (EndsWithHeaders(headRow, count, StandardResultHeaders))
                 return count - StandardResultHeaders.Length;
+            if (EndsWithHeaders(headRow, count, BranchProfitResultHeaders))
+                return count - BranchProfitResultHeaders.Length;
             if (EndsWithHeaders(headRow, count, BranchResultHeaders))
                 return count - BranchResultHeaders.Length;
             return count;
@@ -489,8 +523,12 @@ namespace ExpressTools.ExcelFeeChecker
             int originalColCount,
             Dictionary<string, int> headIndices,
             bool isBranch,
+            string costEntityName,
             Dictionary<string, ExpressInfo> existingRecords,
             Dictionary<(string Branch, string Product), (decimal Weight, string Detail)> lowDenseCache,
+            Dictionary<string, SkuWeightStandard> skuStandardMap,
+            int ledgerTotalCount,
+            HashSet<string> seenTrackingIds,
             List<ExpressInfo> toUpdate,
             string filePath,
             string sheetName,
@@ -520,8 +558,9 @@ namespace ExpressTools.ExcelFeeChecker
                 账单时间 = DateTime.Today;
 
             var 结算对象 = isBranch ? 客户名称 : 账单网点名称;
+            bool calcGrossProfit = isBranch && !string.IsNullOrWhiteSpace(costEntityName);
+            int addedColCount = isBranch ? (calcGrossProfit ? 5 : 3) : 5;
 
-            int addedColCount = isBranch ? 3 : 5;
             if (string.IsNullOrEmpty(电子面单号) || string.IsNullOrEmpty(结算对象) || string.IsNullOrEmpty(账单目的省))
             {
                 var unchanged = new object[originalColCount + addedColCount];
@@ -532,6 +571,22 @@ namespace ExpressTools.ExcelFeeChecker
             decimal 预计重量 = 0m;
             string msg = string.Empty;
             ExpressInfo kdInfo;
+            bool hasExistingRecord = false;
+            var auditTags = new List<string>();
+            string primaryCategory = string.Empty;
+            bool isDuplicate = false;
+            bool isGhost = false;
+            bool isCancelledCharge = false;
+            bool isSkuOverweight = false;
+
+            // 1. 同批次重复单号稽核
+            if (seenTrackingIds != null && !seenTrackingIds.Add(电子面单号))
+            {
+                isDuplicate = true;
+                auditTags.Add("【重复结算单号】");
+                primaryCategory = "重复结算";
+                fileReport.DuplicateRows++;
+            }
 
             if (isBranch)
             {
@@ -548,6 +603,27 @@ namespace ExpressTools.ExcelFeeChecker
             }
             else if (existingRecords.TryGetValue(电子面单号, out var existing))
             {
+                hasExistingRecord = true;
+                // 2. 跨月重复结算检测（保留原账单金额/日期比对）
+                if (!isDuplicate && existing.ChargeableAmount > 0m && existing.CreateTime.HasValue &&
+                    Math.Abs((账单时间.Date - existing.CreateTime.Value.Date).TotalDays) > 15)
+                {
+                    isDuplicate = true;
+                    auditTags.Add($"【疑似跨月重复结算:历史{existing.CreateTime.Value:yyyy-MM-dd}已计{existing.ChargeableAmount:0.00}元】");
+                    primaryCategory = "重复结算";
+                    fileReport.DuplicateRows++;
+                }
+
+                // 3. 退件/拦截/取消订单仍收费稽核
+                var combinedStatus = $"{existing.OrderStatus} {existing.Status}";
+                if (账单价格 > 0m && CancelledStatusKeywords.Any(k => combinedStatus.Contains(k, StringComparison.OrdinalIgnoreCase)))
+                {
+                    isCancelledCharge = true;
+                    auditTags.Add($"【退件/取消仍收费:{combinedStatus.Trim()}】");
+                    if (string.IsNullOrEmpty(primaryCategory)) primaryCategory = "退件错收";
+                    fileReport.CancelledChargeRows++;
+                }
+
                 kdInfo = existing;
                 kdInfo.BranchName = 结算对象;
                 if (Config.EnableLowDenseWeightCheck)
@@ -569,6 +645,15 @@ namespace ExpressTools.ExcelFeeChecker
             }
             else
             {
+                // 4. 台账无记录 / 幽灵单号（仅在台账已有数据时触发，避免新用户空库误报）
+                if (ledgerTotalCount > 0)
+                {
+                    isGhost = true;
+                    auditTags.Add("【台账无记录/幽灵单号】");
+                    if (string.IsNullOrEmpty(primaryCategory)) primaryCategory = "幽灵单号";
+                    fileReport.GhostRows++;
+                }
+
                 kdInfo = new ExpressInfo
                 {
                     ExpressNumId = 电子面单号,
@@ -579,6 +664,33 @@ namespace ExpressTools.ExcelFeeChecker
                     ChargeableAmount = 账单价格,
                     Lengthwidthandheight = 长宽高
                 };
+            }
+
+            // 5. SKU 标准重量库复核（人工锁定或样本>=3）
+            if (!isBranch && skuStandardMap != null && !string.IsNullOrWhiteSpace(kdInfo.ProductInfo) &&
+                skuStandardMap.TryGetValue(kdInfo.ProductInfo.Trim(), out var skuStd) &&
+                skuStd.StandardWeightKg > 0m && (skuStd.IsLocked || skuStd.SampleCount >= 3))
+            {
+                var diffThreshold = Config.WeightDiffThresholdKg >= 0m ? Config.WeightDiffThresholdKg : 0.1m;
+                if (账单计费重量 - skuStd.StandardWeightKg > diffThreshold)
+                {
+                    isSkuOverweight = true;
+                    auditTags.Add($"【超SKU标准重:{skuStd.StandardWeightKg:0.##}kg{(skuStd.IsLocked ? "(锁定)" : "")}】");
+                    if (string.IsNullOrEmpty(primaryCategory)) primaryCategory = "超SKU标准重";
+                    fileReport.SkuOverweightRows++;
+                }
+            }
+
+            // 6. 大件/超重/偏远地区附加费智能识别提醒
+            bool hasSurchargeNote = false;
+            if (Config.EnableSurchargeAudit)
+            {
+                var surchargeNote = DetectSurchargeReminder(kdInfo.ToProvince, kdInfo.ToCity, kdInfo.ToAddress, 长宽高, 账单计费重量);
+                if (!string.IsNullOrEmpty(surchargeNote))
+                {
+                    hasSurchargeNote = true;
+                    auditTags.Add(surchargeNote);
+                }
             }
 
             // 核心重量计算
@@ -607,11 +719,12 @@ namespace ExpressTools.ExcelFeeChecker
                     最终重量 = 账单计费重量;
                     差价 = 0m;
                     提示 = $"未匹配到资费规则({calcResult.Description})";
+                    if (string.IsNullOrEmpty(primaryCategory)) primaryCategory = "未匹配规则";
                 }
             }
             else
             {
-                if (!isBranch && existingRecords.ContainsKey(电子面单号))
+                if (!isBranch && hasExistingRecord)
                     kdInfo.CalculatedFee = 实际价格;
 
                 差价 = 实际价格 - 账单价格;
@@ -622,6 +735,7 @@ namespace ExpressTools.ExcelFeeChecker
                     if (差价 < 0)
                     {
                         提示 = string.IsNullOrEmpty(提示) ? msg : $"{提示}{msg}";
+                        if (string.IsNullOrEmpty(primaryCategory)) primaryCategory = "资费多收";
                     }
                     else if (Config.OnlyFlagOvercharge)
                     {
@@ -634,6 +748,38 @@ namespace ExpressTools.ExcelFeeChecker
                 }
             }
 
+            if (auditTags.Count > 0 && !isBranch)
+            {
+                var joinedTags = string.Join(" ", auditTags);
+                提示 = string.IsNullOrWhiteSpace(提示) ? joinedTags : $"{提示} {joinedTags}";
+            }
+
+            // 网点模式：总部成本价与单票毛利核算
+            decimal costAmount = 0m;
+            decimal grossProfit = 0m;
+            bool isNegativeProfit = false;
+            if (calcGrossProfit)
+            {
+                var costRule = ExpressTool.SelectRule(costEntityName, kdInfo.ToProvince, kdInfo.ToCity, 账单时间);
+                var costCalc = ExpressTool.CalculateDetailed(costRule, 最终重量);
+                if (costCalc.IsValid)
+                {
+                    costAmount = costCalc.TotalFee;
+                    grossProfit = 实际价格 - costAmount;
+                    fileReport.TotalCostAmount += costAmount;
+                    fileReport.TotalGrossProfit += grossProfit;
+                    if (grossProfit < 0m)
+                    {
+                        isNegativeProfit = true;
+                        fileReport.NegativeProfitRows++;
+                        primaryCategory = "负毛利倒贴";
+                        运算方法 = string.IsNullOrEmpty(运算方法)
+                            ? $"【负毛利倒贴:{grossProfit:0.00}元】"
+                            : $"{运算方法} 【负毛利倒贴:{grossProfit:0.00}元】";
+                    }
+                }
+            }
+
             var rowResult = new object[originalColCount + addedColCount];
             Array.Copy(oldCells, rowResult, originalColCount);
 
@@ -642,6 +788,11 @@ namespace ExpressTools.ExcelFeeChecker
                 rowResult[originalColCount] = 最终重量;
                 rowResult[originalColCount + 1] = 实际价格;
                 rowResult[originalColCount + 2] = 运算方法;
+                if (calcGrossProfit)
+                {
+                    rowResult[originalColCount + 3] = costAmount;
+                    rowResult[originalColCount + 4] = grossProfit;
+                }
             }
             else
             {
@@ -655,6 +806,7 @@ namespace ExpressTools.ExcelFeeChecker
             // 汇总报表统计与异常明细收集
             bool isUnmatched = !calcResult.IsValid;
             bool isOvercharge = !isBranch && calcResult.IsValid && 差价 < 0;
+            bool hasAuditAnomaly = isDuplicate || isGhost || isCancelledCharge || isSkuOverweight || isNegativeProfit || (hasSurchargeNote && isOvercharge);
             sheetSummary.TotalRows++;
             sheetSummary.TotalBillAmount += 账单价格;
             sheetSummary.TotalCalculatedAmount += 实际价格;
@@ -670,7 +822,7 @@ namespace ExpressTools.ExcelFeeChecker
 
             fileReport.RecordRow(kdInfo.ToProvince, 结算对象, kdInfo.ProductInfo, 账单价格, 实际价格, isOvercharge, isUnmatched);
 
-            if (isOvercharge || isUnmatched)
+            if (isOvercharge || isUnmatched || hasAuditAnomaly)
             {
                 fileReport.Anomalies.Add(new ReconcileAnomalyItem
                 {
@@ -691,11 +843,49 @@ namespace ExpressTools.ExcelFeeChecker
                     Alert = 提示,
                     Formula = 运算方法,
                     IsUnmatched = isUnmatched,
-                    BillDate = 账单时间
+                    BillDate = 账单时间,
+                    AnomalyCategory = string.IsNullOrEmpty(primaryCategory) ? (isUnmatched ? "未匹配规则" : "资费多收") : primaryCategory,
+                    CostAmount = costAmount,
+                    GrossProfit = grossProfit
                 });
             }
 
             return rowResult;
+        }
+
+        public static string DetectSurchargeReminder(string province, string city, string address, string dimensions, decimal billWeightKg)
+        {
+            var notes = new List<string>();
+
+            // 1. 解析长宽高检查单边超长（支持 * / x / X / × / / 分隔）
+            if (!string.IsNullOrWhiteSpace(dimensions) && Config.OversizeSingleSideCm > 0m)
+            {
+                var parts = dimensions.Split(new[] { '*', 'x', 'X', '×', '/', ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                decimal maxSide = 0m;
+                foreach (var p in parts)
+                {
+                    if (decimal.TryParse(p.Trim(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var side) && side > maxSide)
+                        maxSide = side;
+                }
+                if (maxSide > Config.OversizeSingleSideCm)
+                    notes.Add($"【超长件:{maxSide:0.#}cm,参考附加费{Config.OversizeExtraFee:0.##}元】");
+            }
+
+            // 2. 超重提醒
+            if (Config.OverweightThresholdKg > 0m && billWeightKg > Config.OverweightThresholdKg)
+                notes.Add($"【超重件:{billWeightKg:0.##}kg】");
+
+            // 3. 偏远/乡镇地区关键词提醒
+            if (Config.RemoteAreaKeywords != null && Config.RemoteAreaKeywords.Count > 0)
+            {
+                var fullAddr = $"{province} {city} {address}";
+                var matchedKw = Config.RemoteAreaKeywords.FirstOrDefault(k =>
+                    !string.IsNullOrWhiteSpace(k) && fullAddr.Contains(k.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrEmpty(matchedKw))
+                    notes.Add($"【偏远/乡镇提醒:{matchedKw.Trim()},参考派费{Config.RemoteAreaExtraFee:0.##}元】");
+            }
+
+            return string.Join("", notes);
         }
 
         private (decimal Weight, string Detail) GetCachedLowDenseWeight(

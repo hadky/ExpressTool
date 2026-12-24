@@ -27,7 +27,12 @@ namespace ExpressTools.ExcelFeeChecker
         public string Formula { get; set; }
         public bool IsUnmatched { get; set; }
         public DateTime BillDate { get; set; }
-        public string StatusText => IsUnmatched ? "未匹配规则" : (Diff < 0 ? "多收/差价" : "正常");
+        public string AnomalyCategory { get; set; } = string.Empty;
+        public decimal CostAmount { get; set; }
+        public decimal GrossProfit { get; set; }
+        public string StatusText => !string.IsNullOrWhiteSpace(AnomalyCategory)
+            ? AnomalyCategory
+            : (IsUnmatched ? "未匹配规则" : (Diff < 0 ? "多收/差价" : "正常"));
         public decimal OverchargeAmount => Diff < 0 ? -Diff : 0m;
     }
 
@@ -72,6 +77,13 @@ namespace ExpressTools.ExcelFeeChecker
         public DateTime GeneratedAt { get; set; } = DateTime.Now;
         public int TotalFiles { get; set; }
         public int ProcessedFiles { get; set; }
+        public int DuplicateRows { get; set; }
+        public int GhostRows { get; set; }
+        public int CancelledChargeRows { get; set; }
+        public int SkuOverweightRows { get; set; }
+        public int NegativeProfitRows { get; set; }
+        public decimal TotalCostAmount { get; set; }
+        public decimal TotalGrossProfit { get; set; }
         public List<ReconcileSheetSummary> SheetSummaries { get; } = new();
         public List<ReconcileAnomalyItem> Anomalies { get; } = new();
 
@@ -162,6 +174,13 @@ namespace ExpressTools.ExcelFeeChecker
         {
             if (other == null) return;
             ProcessedFiles += other.ProcessedFiles;
+            DuplicateRows += other.DuplicateRows;
+            GhostRows += other.GhostRows;
+            CancelledChargeRows += other.CancelledChargeRows;
+            SkuOverweightRows += other.SkuOverweightRows;
+            NegativeProfitRows += other.NegativeProfitRows;
+            TotalCostAmount += other.TotalCostAmount;
+            TotalGrossProfit += other.TotalGrossProfit;
             SheetSummaries.AddRange(other.SheetSummaries);
             Anomalies.AddRange(other.Anomalies);
             MergeGroup(_provinceStats, other._provinceStats);
@@ -215,6 +234,12 @@ namespace ExpressTools.ExcelFeeChecker
             if (isBranch)
             {
                 insights.Add($"已完成 {TotalRows:N0} 票网点结算算价，预计应收运费合计 {TotalCalculatedAmount:N2} 元（均票 {(TotalRows > 0 ? TotalCalculatedAmount / TotalRows : 0m):0.00} 元）。");
+                if (TotalCostAmount > 0m)
+                {
+                    decimal margin = TotalCalculatedAmount > 0m ? TotalGrossProfit / TotalCalculatedAmount * 100m : 0m;
+                    insights.Add($"毛利核算：总部成本合计 {TotalCostAmount:N2} 元，预计总毛利 {TotalGrossProfit:N2} 元（毛利率 {margin:0.1}%）" +
+                                 (NegativeProfitRows > 0 ? $"，⚠ 发现 {NegativeProfitRows:N0} 票负毛利倒贴件，请重点调价！" : "，无倒贴单号。"));
+                }
                 if (UnmatchedRows > 0)
                 {
                     var topUnmatched = _entityStats.Values.OrderByDescending(x => x.UnmatchedCount).FirstOrDefault(x => x.UnmatchedCount > 0);
@@ -258,6 +283,16 @@ namespace ExpressTools.ExcelFeeChecker
             else
             {
                 insights.Add($"本次共核对 {TotalRows:N0} 票，账单总运费 {TotalBillAmount:N2} 元，未发现明显多收情况，账单价格合理。");
+            }
+
+            if (DuplicateRows > 0 || CancelledChargeRows > 0 || GhostRows > 0 || SkuOverweightRows > 0)
+            {
+                var auditParts = new List<string>();
+                if (DuplicateRows > 0) auditParts.Add($"重复结算 {DuplicateRows:N0} 票");
+                if (CancelledChargeRows > 0) auditParts.Add($"退件/取消仍收费 {CancelledChargeRows:N0} 票");
+                if (GhostRows > 0) auditParts.Add($"台账无记录/幽灵单号 {GhostRows:N0} 票");
+                if (SkuOverweightRows > 0) auditParts.Add($"超SKU标准重 {SkuOverweightRows:N0} 票");
+                insights.Add($"智能稽核预警：检测到 {string.Join("、", auditParts)}，建议点击「导出申诉核减表并入库」向网点核实追回。");
             }
 
             if (UnmatchedRows > 0)

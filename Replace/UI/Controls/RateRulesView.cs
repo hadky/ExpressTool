@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using ExpressTools.ExcelFeeChecker;
+using ExpressTools.helper;
 using ExpressTools.UI.Dialogs;
 
 namespace ExpressTools.UI.Controls
@@ -77,6 +78,19 @@ namespace ExpressTools.UI.Controls
         private NumericUpDown _numGramToKgThreshold;
         private TextBox _txtSkipSheetKeywords;
 
+        // 大件与偏远附加费智能提醒
+        private CheckBox _chkEnableSurcharge;
+        private TextBox _txtRemoteKeywords;
+        private NumericUpDown _numOversizeCm;
+        private NumericUpDown _numOverweightKg;
+        private NumericUpDown _numRemoteFee;
+        private NumericUpDown _numOversizeFee;
+
+        // 多账套与自动压缩备份
+        private ComboBox _cmbWorkspace;
+        private CheckBox _chkAutoBackupDb;
+        private NumericUpDown _numBackupKeepCount;
+
         private DataGridView _gridFieldMapping;
         private BindingList<FieldMappingRow> _mappingRows = new();
 
@@ -86,6 +100,7 @@ namespace ExpressTools.UI.Controls
         public event Action CheckUpdateRequested;
         public event Action SettingsSaved;
         public event Action<string> DatabaseChanged;
+        public event Action<WorkspaceProfile> WorkspaceSwitched;
         public event Action<string> StatusReported;
         public event EventHandler<QuoteRequestEventArgs> RuleQuoteRequested;
         public event Action NavigateToReconcileRequested;
@@ -256,11 +271,16 @@ namespace ExpressTools.UI.Controls
             UiTheme.StyleSecondaryButton(btnConvertOld, 28);
             btnConvertOld.Click += BtnConvertOldFormat_Click;
 
-            var btnOpenExcel = new Button { Text = "打开当前表格", Width = 108, Height = 28, Margin = new Padding(0) };
+            var btnOpenExcel = new Button { Text = "打开当前表格", Width = 108, Height = 28, Margin = new Padding(0, 0, 10, 0) };
             UiTheme.StyleSecondaryButton(btnOpenExcel, 28);
             btnOpenExcel.Click += (_, _) => OpenFullPath(Config.GetResolvedRateFilePath());
 
-            fileBar.Controls.AddRange(new Control[] { btnSelectFile, btnReload, btnCreateTemplate, btnConvertOld, btnOpenExcel });
+            var btnRuleFaq = new Button { Text = "？ 规则大白话说明", Width = 132, Height = 28, Margin = new Padding(0) };
+            UiTheme.StylePillButton(btnRuleFaq, true);
+            btnRuleFaq.Height = 28;
+            btnRuleFaq.Click += (_, _) => MessageBox.Show(ExpressTool.PlainChineseFaqText, "资费计费规则大白话说明", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            fileBar.Controls.AddRange(new Control[] { btnSelectFile, btnReload, btnCreateTemplate, btnConvertOld, btnOpenExcel, btnRuleFaq });
 
             _lblFileInfo = new Label
             {
@@ -435,7 +455,12 @@ namespace ExpressTools.UI.Controls
                 return;
             }
             var r = row.RawRule;
-            var title = $"【{r.快递公司名称} · {row.Province}{(string.IsNullOrEmpty(r.市) ? "（全省）" : "·" + r.市)}】";
+            string priorityHint = string.IsNullOrWhiteSpace(r.省份) || r.省份 == "默认"
+                ? "优先级：全国兜底规则（未单独配置的省份走此条）"
+                : (string.IsNullOrWhiteSpace(r.市)
+                    ? "优先级：全省通用（若配有具体城市规则，同城优先）"
+                    : "优先级：同城精确匹配（优先级最高）");
+            var title = $"【{r.快递公司名称} · {row.Province}{(string.IsNullOrEmpty(r.市) ? "（全省）" : "·" + r.市)}】  {priorityHint}";
             _richRuleExplain.Text = title + "\r\n" + ExpressTool.ExplainRulePlainChinese(r, includeSamplePrices: true);
         }
 
@@ -859,7 +884,133 @@ namespace ExpressTools.UI.Controls
             paramsCard.Controls.Add(pChecks);
             paramsCard.Controls.Add(lblParamsTitle);
 
+            // 大件与偏远附加费智能识别卡片
+            var surchargeCard = UiTheme.CreateCardPanel(new Padding(16, 10, 16, 10));
+            surchargeCard.Dock = DockStyle.Top;
+            UiTheme.ApplyDpiHeight(surchargeCard, 178);
+
+            var lblSurchargeTitle = new Label
+            {
+                Text = "大件 / 超重 / 偏远地区附加费智能提醒",
+                Font = UiTheme.FontCardTitle,
+                ForeColor = UiTheme.TextPrimary,
+                Dock = DockStyle.Top,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            UiTheme.ApplyDpiHeight(lblSurchargeTitle, 26);
+
+            _chkEnableSurcharge = new CheckBox
+            {
+                Text = "对账时自动识别超长件、超重件及偏远/乡镇地址并提示参考附加费",
+                AutoSize = true,
+                Dock = DockStyle.Top,
+                ForeColor = UiTheme.TextBody,
+                Cursor = Cursors.Hand
+            };
+            UiTheme.ApplyDpiHeight(_chkEnableSurcharge, 26);
+
+            var sGrid = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 4,
+                RowCount = 3,
+                BackColor = Color.Transparent,
+                Padding = new Padding(0, 4, 0, 0)
+            };
+            sGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
+            sGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            sGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
+            sGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            for (int i = 0; i < 3; i++)
+                sGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+
+            _numOversizeCm = new NumericUpDown { Width = 86, DecimalPlaces = 0, Minimum = 10, Maximum = 1000, Increment = 10 };
+            _numOverweightKg = new NumericUpDown { Width = 86, DecimalPlaces = 1, Minimum = 1, Maximum = 500, Increment = 5 };
+            _numOversizeFee = new NumericUpDown { Width = 86, DecimalPlaces = 2, Minimum = 0, Maximum = 999, Increment = 1 };
+            _numRemoteFee = new NumericUpDown { Width = 86, DecimalPlaces = 2, Minimum = 0, Maximum = 999, Increment = 1 };
+            _txtRemoteKeywords = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 3, 0, 3), PlaceholderText = "逗号分隔，如：新疆,西藏,青海,村,镇" };
+            UiTheme.StyleTextBox(_txtRemoteKeywords);
+
+            sGrid.Controls.Add(MakeParamLbl("单边超长阈值(cm)："), 0, 0);
+            sGrid.Controls.Add(WrapWithHint(_numOversizeCm, "解析长宽高最大值"), 1, 0);
+            sGrid.Controls.Add(MakeParamLbl("超重提醒阈值(kg)："), 2, 0);
+            sGrid.Controls.Add(WrapWithHint(_numOverweightKg, "超过提示大件费"), 3, 0);
+
+            sGrid.Controls.Add(MakeParamLbl("超长参考附加费(元)："), 0, 1);
+            sGrid.Controls.Add(WrapWithHint(_numOversizeFee, "仅提示不改算价"), 1, 1);
+            sGrid.Controls.Add(MakeParamLbl("偏远参考派费(元)："), 2, 1);
+            sGrid.Controls.Add(WrapWithHint(_numRemoteFee, "仅提示不改算价"), 3, 1);
+
+            sGrid.Controls.Add(MakeParamLbl("偏远/乡镇关键词："), 0, 2);
+            sGrid.Controls.Add(_txtRemoteKeywords, 1, 2);
+            sGrid.SetColumnSpan(_txtRemoteKeywords, 3);
+
+            surchargeCard.Controls.Add(sGrid);
+            surchargeCard.Controls.Add(_chkEnableSurcharge);
+            surchargeCard.Controls.Add(lblSurchargeTitle);
+
+            // 多账套管理与数据库自动压缩备份卡片
+            var wsCard = UiTheme.CreateCardPanel(new Padding(16, 10, 16, 10));
+            wsCard.Dock = DockStyle.Top;
+            UiTheme.ApplyDpiHeight(wsCard, 128);
+
+            var lblWsTitle = new Label
+            {
+                Text = "多账套切换与数据库自动压缩备份（.zip）",
+                Font = UiTheme.FontCardTitle,
+                ForeColor = UiTheme.TextPrimary,
+                Dock = DockStyle.Top,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            UiTheme.ApplyDpiHeight(lblWsTitle, 26);
+
+            var wsRow = new FlowLayoutPanel { Dock = DockStyle.Top, WrapContents = false, Padding = new Padding(0, 4, 0, 0) };
+            UiTheme.ApplyDpiHeight(wsRow, 36);
+            wsRow.Controls.Add(new Label { Text = "当前账套：", Font = UiTheme.FontBodyBold, ForeColor = UiTheme.TextBody, AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
+            _cmbWorkspace = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 190, Margin = new Padding(0, 2, 8, 0) };
+            UiTheme.StyleComboBox(_cmbWorkspace);
+            var btnSwitchWs = new Button { Text = "切换账套", Width = 86, Height = 28, Margin = new Padding(0, 1, 6, 0) };
+            UiTheme.StylePrimaryButton(btnSwitchWs, 28);
+            btnSwitchWs.Click += BtnSwitchWorkspace_Click;
+            var btnNewWs = new Button { Text = "新建账套", Width = 86, Height = 28, Margin = new Padding(0, 1, 6, 0) };
+            UiTheme.StyleSecondaryButton(btnNewWs, 28);
+            btnNewWs.Click += BtnNewWorkspace_Click;
+            var btnDelWs = new Button { Text = "删除账套", Width = 86, Height = 28, Margin = new Padding(0, 1, 0, 0) };
+            UiTheme.StyleSecondaryButton(btnDelWs, 28);
+            btnDelWs.Click += BtnDeleteWorkspace_Click;
+            wsRow.Controls.AddRange(new Control[] { _cmbWorkspace, btnSwitchWs, btnNewWs, btnDelWs });
+
+            var bkRow = new FlowLayoutPanel { Dock = DockStyle.Top, WrapContents = false, Padding = new Padding(0, 4, 0, 0) };
+            UiTheme.ApplyDpiHeight(bkRow, 36);
+            _chkAutoBackupDb = new CheckBox { Text = "启动时自动压缩备份数据库", AutoSize = true, ForeColor = UiTheme.TextBody, Margin = new Padding(0, 5, 14, 0), Cursor = Cursors.Hand };
+            bkRow.Controls.Add(_chkAutoBackupDb);
+            bkRow.Controls.Add(new Label { Text = "保留份数：", AutoSize = true, ForeColor = UiTheme.TextBody, Margin = new Padding(0, 6, 4, 0) });
+            _numBackupKeepCount = new NumericUpDown { Width = 60, Minimum = 1, Maximum = 100, Value = 7, Margin = new Padding(0, 2, 14, 0) };
+            bkRow.Controls.Add(_numBackupKeepCount);
+            var btnBackupNow = new Button { Text = "立即压缩备份 (.zip)", Width = 144, Height = 28, Margin = new Padding(0, 1, 8, 0) };
+            UiTheme.StyleSuccessButton(btnBackupNow, 28);
+            btnBackupNow.Click += BtnBackupNow_Click;
+            var btnOpenBkDir = new Button { Text = "打开备份目录", Width = 106, Height = 28, Margin = new Padding(0, 1, 0, 0) };
+            UiTheme.StyleSecondaryButton(btnOpenBkDir, 28);
+            btnOpenBkDir.Click += (_, _) =>
+            {
+                Directory.CreateDirectory(WorkspaceProfileManager.DefaultBackupDirectory);
+                OpenFullPath(WorkspaceProfileManager.DefaultBackupDirectory);
+            };
+            bkRow.Controls.Add(btnBackupNow);
+            bkRow.Controls.Add(btnOpenBkDir);
+
+            wsCard.Controls.Add(bkRow);
+            wsCard.Controls.Add(wsRow);
+            wsCard.Controls.Add(lblWsTitle);
+
             var prefSpacer = new Panel { Dock = DockStyle.Top, Height = 10, BackColor = UiTheme.PageBg };
+            var prefSpacer2 = new Panel { Dock = DockStyle.Top, Height = 10, BackColor = UiTheme.PageBg };
+            var prefSpacer3 = new Panel { Dock = DockStyle.Top, Height = 10, BackColor = UiTheme.PageBg };
+            subPref.Controls.Add(wsCard);
+            subPref.Controls.Add(prefSpacer3);
+            subPref.Controls.Add(surchargeCard);
+            subPref.Controls.Add(prefSpacer2);
             subPref.Controls.Add(paramsCard);
             subPref.Controls.Add(prefSpacer);
             subPref.Controls.Add(prefCard);
@@ -952,6 +1103,17 @@ namespace ExpressTools.UI.Controls
                 _lblDatabasePath.Text = File.Exists(dbPath) ? dbPath : $"{dbPath}（新建/未找到）";
             }
 
+            if (_chkEnableSurcharge != null) _chkEnableSurcharge.Checked = Config.EnableSurchargeAudit;
+            if (_txtRemoteKeywords != null) _txtRemoteKeywords.Text = string.Join(",", Config.RemoteAreaKeywords ?? new List<string>());
+            if (_numOversizeCm != null) _numOversizeCm.Value = Math.Clamp(Config.OversizeSingleSideCm, _numOversizeCm.Minimum, _numOversizeCm.Maximum);
+            if (_numOverweightKg != null) _numOverweightKg.Value = Math.Clamp(Config.OverweightThresholdKg, _numOverweightKg.Minimum, _numOverweightKg.Maximum);
+            if (_numRemoteFee != null) _numRemoteFee.Value = Math.Clamp(Config.RemoteAreaExtraFee, _numRemoteFee.Minimum, _numRemoteFee.Maximum);
+            if (_numOversizeFee != null) _numOversizeFee.Value = Math.Clamp(Config.OversizeExtraFee, _numOversizeFee.Minimum, _numOversizeFee.Maximum);
+
+            if (_chkAutoBackupDb != null) _chkAutoBackupDb.Checked = Config.AutoBackupDbOnStartup;
+            if (_numBackupKeepCount != null) _numBackupKeepCount.Value = Math.Clamp(Config.AutoBackupKeepCount, (int)_numBackupKeepCount.Minimum, (int)_numBackupKeepCount.Maximum);
+            RefreshWorkspaceCombo();
+
             _mappingRows = new BindingList<FieldMappingRow>(
                 Config.FieldConfigs.Select(fc => new FieldMappingRow
                 {
@@ -962,6 +1124,123 @@ namespace ExpressTools.UI.Controls
                     IsWeight = fc.IsWeight
                 }).ToList());
             _gridFieldMapping.DataSource = _mappingRows;
+        }
+
+        private void RefreshWorkspaceCombo()
+        {
+            if (_cmbWorkspace == null) return;
+            var list = WorkspaceProfileManager.LoadWorkspaces();
+            _cmbWorkspace.Items.Clear();
+            int selIdx = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                _cmbWorkspace.Items.Add(list[i].Name);
+                if (string.Equals(list[i].Name, Config.ActiveWorkspaceName, StringComparison.OrdinalIgnoreCase))
+                    selIdx = i;
+            }
+            if (_cmbWorkspace.Items.Count > 0)
+                _cmbWorkspace.SelectedIndex = selIdx;
+        }
+
+        private void BtnSwitchWorkspace_Click(object sender, EventArgs e)
+        {
+            var selected = _cmbWorkspace?.SelectedItem?.ToString();
+            if (string.IsNullOrWhiteSpace(selected)) return;
+            var profile = WorkspaceProfileManager.LoadWorkspaces()
+                .FirstOrDefault(w => string.Equals(w.Name, selected, StringComparison.OrdinalIgnoreCase));
+            if (profile == null) return;
+
+            WorkspaceProfileManager.ApplyWorkspaceToConfig(profile);
+            WorkspaceSwitched?.Invoke(profile);
+            StatusReported?.Invoke($"已切换至账套：{profile.Name}");
+        }
+
+        private void BtnNewWorkspace_Click(object sender, EventArgs e)
+        {
+            using var dlg = new Form
+            {
+                Text = "新建独立账套",
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                ClientSize = new Size(440, 210),
+                Font = UiTheme.FontBody,
+                BackColor = UiTheme.CardBg
+            };
+            var lblName = new Label { Text = "账套名称：", Left = 20, Top = 22, Width = 96 };
+            var txtName = new TextBox { Left = 120, Top = 18, Width = 290, PlaceholderText = "例如：2027旗舰店 / B客户结算" };
+            var lblRole = new Label { Text = "默认身份：", Left = 20, Top = 64, Width = 96 };
+            var cmbRole = new ComboBox { Left = 120, Top = 60, Width = 290, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbRole.Items.AddRange(new object[] { "客户核对端", "网点结算端" });
+            cmbRole.SelectedIndex = (int)Config.UsageRole;
+            var lblHint = new Label { Text = "将自动创建独立的 SQLite 数据库文件，与当前账套数据完全隔离。", Left = 20, Top = 104, Width = 390, ForeColor = UiTheme.TextMuted };
+            var btnOk = new Button { Text = "创建并切换", Left = 216, Top = 154, Width = 98, Height = 32, DialogResult = DialogResult.OK };
+            var btnCancel = new Button { Text = "取消", Left = 324, Top = 154, Width = 86, Height = 32, DialogResult = DialogResult.Cancel };
+            UiTheme.StylePrimaryButton(btnOk, 32);
+            UiTheme.StyleSecondaryButton(btnCancel, 32);
+            dlg.Controls.AddRange(new Control[] { lblName, txtName, lblRole, cmbRole, lblHint, btnOk, btnCancel });
+            dlg.AcceptButton = btnOk;
+            dlg.CancelButton = btnCancel;
+
+            if (dlg.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(txtName.Text))
+                return;
+
+            var name = txtName.Text.Trim();
+            var safe = new string(name.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch).ToArray());
+            var dbRelPath = Path.Combine("data", $"express_{safe}.db");
+            var profile = new WorkspaceProfile
+            {
+                Name = name,
+                DatabasePath = dbRelPath,
+                RateFilePath = Config.RateFilePath,
+                UsageRole = cmbRole.SelectedIndex == 1 ? AppUsageRole.BranchBilling : AppUsageRole.CustomerAudit,
+                CreatedAt = DateTime.Now
+            };
+            WorkspaceProfileManager.AddOrUpdateWorkspace(profile);
+            WorkspaceProfileManager.ApplyWorkspaceToConfig(profile);
+            RefreshWorkspaceCombo();
+            WorkspaceSwitched?.Invoke(profile);
+        }
+
+        private void BtnDeleteWorkspace_Click(object sender, EventArgs e)
+        {
+            var selected = _cmbWorkspace?.SelectedItem?.ToString();
+            if (string.IsNullOrWhiteSpace(selected)) return;
+            if (WorkspaceProfileManager.LoadWorkspaces().Count <= 1)
+            {
+                MessageBox.Show(this, "至少需要保留一个账套。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (MessageBox.Show(this, $"确定要移除账套「{selected}」配置吗？\n（仅移除列表项，不会删除磁盘上的数据库文件）",
+                "确认移除", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
+
+            WorkspaceProfileManager.DeleteWorkspace(selected);
+            var remaining = WorkspaceProfileManager.LoadWorkspaces()[0];
+            WorkspaceProfileManager.ApplyWorkspaceToConfig(remaining);
+            RefreshWorkspaceCombo();
+            WorkspaceSwitched?.Invoke(remaining);
+        }
+
+        private void BtnBackupNow_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                var dbPath = Config.GetResolvedDatabasePath();
+                var zipPath = WorkspaceProfileManager.BackupDatabaseToZip(dbPath, keepCount: (int)_numBackupKeepCount.Value);
+                if (string.IsNullOrEmpty(zipPath))
+                {
+                    MessageBox.Show(this, "当前数据库文件尚不存在，无法备份。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                MessageBox.Show(this, $"已生成压缩备份：\n{zipPath}", "备份成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                StatusReported?.Invoke($"数据库已备份至：{Path.GetFileName(zipPath)}");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"备份失败：{ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void BtnSwitchDatabase_Click(object sender, EventArgs e)
@@ -1010,6 +1289,23 @@ namespace ExpressTools.UI.Controls
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
             }
+
+            if (_chkEnableSurcharge != null) Config.EnableSurchargeAudit = _chkEnableSurcharge.Checked;
+            if (_txtRemoteKeywords != null)
+            {
+                Config.RemoteAreaKeywords = _txtRemoteKeywords.Text
+                    .Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => s.Trim())
+                    .Where(s => !string.IsNullOrEmpty(s))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+            if (_numOversizeCm != null) Config.OversizeSingleSideCm = _numOversizeCm.Value;
+            if (_numOverweightKg != null) Config.OverweightThresholdKg = _numOverweightKg.Value;
+            if (_numRemoteFee != null) Config.RemoteAreaExtraFee = _numRemoteFee.Value;
+            if (_numOversizeFee != null) Config.OversizeExtraFee = _numOversizeFee.Value;
+            if (_chkAutoBackupDb != null) Config.AutoBackupDbOnStartup = _chkAutoBackupDb.Checked;
+            if (_numBackupKeepCount != null) Config.AutoBackupKeepCount = (int)_numBackupKeepCount.Value;
 
             Config.FieldConfigs = _mappingRows.Select(row => new Config.FieldConfig
             {

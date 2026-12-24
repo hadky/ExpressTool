@@ -64,9 +64,15 @@ namespace ExpressTools.UI.Controls
         private Button _btnFilterAll;
         private Button _btnFilterOver;
         private Button _btnFilterUnmatched;
+        private Button _btnFilterAudit;
         private Label _lblAnomalyCountHint;
         private DataGridView _gridAnomalies;
         private DataGridView _gridProvinceRank;
+
+        // 网点结算模式专属：总部成本价表（毛利核算）与按客户拆表
+        private Label _lblBranchCostTitle;
+        private ComboBox _cmbBranchCost;
+        private Button _btnSplitByCustomer;
 
         // 跨模块导航与通知事件
         public event Action NavigateToRulesRequested;
@@ -78,6 +84,7 @@ namespace ExpressTools.UI.Controls
         public event Action ReconcileCompleted;
         public event EventHandler<QuoteRequestEventArgs> AnomalyQuoteRequested;
         public event Action<string> AnomalyLedgerRequested;
+        public event Action DisputesExported;
         public event Action<int, int> ProgressReported;
         public event Action<string> StatusReported;
 
@@ -338,13 +345,45 @@ namespace ExpressTools.UI.Controls
             UiTheme.StyleSecondaryButton(_btnReloadRules, 36);
             _btnReloadRules.Click += (_, _) => ReloadRulesRequested?.Invoke();
 
-            _btnGotoLedger = new Button { Text = "查看内部单号台账", Width = 148, Height = 36, Margin = new Padding(0) };
+            _btnGotoLedger = new Button { Text = "查看内部单号台账", Width = 148, Height = 36, Margin = new Padding(0, 0, 10, 0) };
             UiTheme.StyleSecondaryButton(_btnGotoLedger, 36);
             _btnGotoLedger.Click += (_, _) => NavigateToLedgerRequested?.Invoke();
+
+            _lblBranchCostTitle = new Label
+            {
+                Text = "总部成本：",
+                Font = UiTheme.FontBodyBold,
+                ForeColor = UiTheme.TextBody,
+                AutoSize = true,
+                Margin = new Padding(6, 9, 4, 0),
+                Visible = false
+            };
+            _cmbBranchCost = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Width = 142,
+                Font = UiTheme.FontBody,
+                Margin = new Padding(0, 5, 10, 0),
+                Visible = false
+            };
+            _cmbBranchCost.Items.Add("不核算毛利");
+            _cmbBranchCost.SelectedIndex = 0;
+            _cmbBranchCost.SelectedIndexChanged += (_, _) =>
+            {
+                Config.BranchCostCompanyName = _cmbBranchCost.SelectedIndex > 0 ? (_cmbBranchCost.SelectedItem?.ToString() ?? string.Empty) : string.Empty;
+                Config.Save();
+            };
+
+            _btnSplitByCustomer = new Button { Text = "按客户拆表导出", Width = 128, Height = 36, Margin = new Padding(0), Visible = false };
+            UiTheme.StyleSuccessButton(_btnSplitByCustomer, 36);
+            _btnSplitByCustomer.Click += BtnSplitByCustomer_Click;
 
             btnRow.Controls.Add(_btnStart);
             btnRow.Controls.Add(_btnReloadRules);
             btnRow.Controls.Add(_btnGotoLedger);
+            btnRow.Controls.Add(_lblBranchCostTitle);
+            btnRow.Controls.Add(_cmbBranchCost);
+            btnRow.Controls.Add(_btnSplitByCustomer);
 
             actionLayout.Controls.Add(_infoBanner, 0, 0);
             actionLayout.Controls.Add(folderPanel, 0, 1);
@@ -517,23 +556,31 @@ namespace ExpressTools.UI.Controls
             UiTheme.StylePillButton(_btnFilterOver, false);
             _btnFilterOver.Click += (_, _) => SetAnomalyFilter("overcharge");
 
-            _btnFilterUnmatched = new Button { Text = "仅未匹配规则", Width = 96, Margin = new Padding(0, 0, 12, 0) };
+            _btnFilterUnmatched = new Button { Text = "仅未匹配规则", Width = 96, Margin = new Padding(0, 0, 6, 0) };
             UiTheme.StylePillButton(_btnFilterUnmatched, false);
             _btnFilterUnmatched.Click += (_, _) => SetAnomalyFilter("unmatched");
 
-            _txtAnomalySearch = new TextBox { Width = 175, PlaceholderText = "搜单号/省市/网点/商品", Margin = new Padding(0, 1, 10, 0) };
+            _btnFilterAudit = new Button { Text = "重复/幽灵/退件", Width = 108, Margin = new Padding(0, 0, 10, 0) };
+            UiTheme.StylePillButton(_btnFilterAudit, false);
+            _btnFilterAudit.Click += (_, _) => SetAnomalyFilter("audit");
+
+            _txtAnomalySearch = new TextBox { Width = 150, PlaceholderText = "搜单号/省市/网点/商品", Margin = new Padding(0, 1, 8, 0) };
             UiTheme.StyleTextBox(_txtAnomalySearch);
             _txtAnomalySearch.TextChanged += (_, _) => RefreshAnomalyGrid();
 
-            var btnQuoteAnomaly = new Button { Text = "带入试算复核", Width = 104, Height = 26, Margin = new Padding(0, 0, 6, 0) };
+            var btnQuoteAnomaly = new Button { Text = "带入试算复核", Width = 98, Height = 26, Margin = new Padding(0, 0, 6, 0) };
             UiTheme.StyleSuccessButton(btnQuoteAnomaly, 26);
             btnQuoteAnomaly.Click += (_, _) => TriggerAnomalyQuote();
 
-            var btnViewLedger = new Button { Text = "查看台账", Width = 78, Height = 26, Margin = new Padding(0, 0, 6, 0) };
+            var btnViewLedger = new Button { Text = "查看台账", Width = 72, Height = 26, Margin = new Padding(0, 0, 6, 0) };
             UiTheme.StyleSecondaryButton(btnViewLedger, 26);
             btnViewLedger.Click += (_, _) => TriggerAnomalyLedger();
 
-            var btnOpenExcel = new Button { Text = "打开报表 Excel", Width = 106, Height = 26, Margin = new Padding(0, 0, 10, 0) };
+            var btnExportDispute = new Button { Text = "导出申诉核减表并入库", Width = 154, Height = 26, Margin = new Padding(0, 0, 6, 0) };
+            UiTheme.StylePrimaryButton(btnExportDispute, 26);
+            btnExportDispute.Click += (_, _) => TriggerExportDisputes();
+
+            var btnOpenExcel = new Button { Text = "打开报表 Excel", Width = 102, Height = 26, Margin = new Padding(0, 0, 8, 0) };
             UiTheme.StyleSecondaryButton(btnOpenExcel, 26);
             btnOpenExcel.Click += (_, _) => TriggerOpenAnomalyExcel();
 
@@ -546,7 +593,7 @@ namespace ExpressTools.UI.Controls
                 Margin = new Padding(0, 6, 0, 0)
             };
 
-            bar.Controls.AddRange(new Control[] { _btnFilterAll, _btnFilterOver, _btnFilterUnmatched, _txtAnomalySearch, btnQuoteAnomaly, btnViewLedger, btnOpenExcel, _lblAnomalyCountHint });
+            bar.Controls.AddRange(new Control[] { _btnFilterAll, _btnFilterOver, _btnFilterUnmatched, _btnFilterAudit, _txtAnomalySearch, btnQuoteAnomaly, btnViewLedger, btnExportDispute, btnOpenExcel, _lblAnomalyCountHint });
 
             // 左右分栏：左侧异常明细 + 右侧异常省份 Top 排行
             var split = new SplitContainer
@@ -646,6 +693,7 @@ namespace ExpressTools.UI.Controls
             UiTheme.StylePillButton(_btnFilterAll, mode == "all");
             UiTheme.StylePillButton(_btnFilterOver, mode == "overcharge");
             UiTheme.StylePillButton(_btnFilterUnmatched, mode == "unmatched");
+            if (_btnFilterAudit != null) UiTheme.StylePillButton(_btnFilterAudit, mode == "audit");
             RefreshAnomalyGrid();
         }
 
@@ -676,6 +724,7 @@ namespace ExpressTools.UI.Controls
             {
                 if (_anomalyFilterMode == "overcharge" && (a.IsUnmatched || a.Diff >= 0)) return false;
                 if (_anomalyFilterMode == "unmatched" && !a.IsUnmatched) return false;
+                if (_anomalyFilterMode == "audit" && a.AnomalyCategory is not ("重复结算" or "幽灵单号" or "退件错收" or "超SKU标准重" or "负毛利倒贴")) return false;
                 if (!string.IsNullOrEmpty(kw))
                 {
                     return (a.TrackingId?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false) ||
@@ -795,6 +844,10 @@ namespace ExpressTools.UI.Controls
                 _lblCompanyTitle.Text = isBranch ? "已配置客户数" : "覆盖快递公司";
             if (_lblOrderTitle != null)
                 _lblOrderTitle.Text = isBranch ? "客户发货台账" : "内部单号台账";
+
+            if (_lblBranchCostTitle != null) _lblBranchCostTitle.Visible = isBranch;
+            if (_cmbBranchCost != null) _cmbBranchCost.Visible = isBranch;
+            if (_btnSplitByCustomer != null) _btnSplitByCustomer.Visible = isBranch;
 
             if (_infoBanner != null)
             {
@@ -937,8 +990,12 @@ namespace ExpressTools.UI.Controls
                     progressUpdate: (p, t) => ProgressReported?.Invoke(p, t),
                     shouldCancel: () => cts.IsCancellationRequested);
 
+                var costEntity = isBranch && _cmbBranchCost != null && _cmbBranchCost.SelectedIndex > 0
+                    ? _cmbBranchCost.SelectedItem?.ToString()
+                    : null;
+
                 StatusReported?.Invoke("正在批量核对账单...");
-                var report = await processor.ProcessExcelFilesAsync(folder, isBranch, cts.Token);
+                var report = await processor.ProcessExcelFilesAsync(folder, isBranch, costEntity, cts.Token);
                 if (!IsDisposed)
                     DisplayReport(report, isBranch);
                 ReconcileCompleted?.Invoke();
@@ -966,6 +1023,93 @@ namespace ExpressTools.UI.Controls
             }
         }
 
+        private void RefreshCostCompanyDropdown()
+        {
+            if (_cmbBranchCost == null) return;
+            var prev = !string.IsNullOrWhiteSpace(Config.BranchCostCompanyName)
+                ? Config.BranchCostCompanyName
+                : (_cmbBranchCost.SelectedIndex > 0 ? _cmbBranchCost.SelectedItem?.ToString() : string.Empty);
+
+            _cmbBranchCost.Items.Clear();
+            _cmbBranchCost.Items.Add("不核算毛利");
+            foreach (var c in ExpressTool.GetDistinctExpressCompanyNames().OrderBy(x => x))
+                _cmbBranchCost.Items.Add(c);
+
+            int idx = !string.IsNullOrEmpty(prev) ? _cmbBranchCost.FindStringExact(prev) : 0;
+            _cmbBranchCost.SelectedIndex = idx >= 0 ? idx : 0;
+        }
+
+        private void TriggerExportDisputes()
+        {
+            if (_lastReport == null || _lastReport.Anomalies.Count == 0)
+            {
+                MessageBox.Show(this, "当前没有可导出的异常记录，请先完成一次批量核对。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using var sfd = new SaveFileDialog
+            {
+                Title = "导出申诉核减明细表",
+                Filter = "Excel 工作簿 (*.xlsx)|*.xlsx",
+                FileName = $"快递运费申诉核减表_{DateTime.Now:yyyyMMdd}.xlsx"
+            };
+            if (sfd.ShowDialog(this) != DialogResult.OK) return;
+
+            BillingExportService.ExportDisputeClaimExcel(_lastReport, sfd.FileName);
+            var disputeItems = BillingExportService.BuildDisputeRecordsFromReport(_lastReport);
+            var (added, updated) = _db.UpsertDisputeRecords(disputeItems);
+            DisputesExported?.Invoke();
+
+            if (MessageBox.Show(this,
+                $"已导出申诉核减明细表：\n{sfd.FileName}\n\n并同步写入申诉追踪台账（新增 {added} 条，更新 {updated} 条）。\n可在「经营看板与决策 → 申诉核减追踪台账」持续跟踪退回进度。\n\n是否立即打开 Excel？",
+                "导出并入库成功", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+            {
+                Process.Start(new ProcessStartInfo { FileName = sfd.FileName, UseShellExecute = true });
+            }
+        }
+
+        private async void BtnSplitByCustomer_Click(object sender, EventArgs e)
+        {
+            var source = _txtFolderPath.Text.Trim();
+            if (string.IsNullOrEmpty(source) || !Directory.Exists(source))
+            {
+                MessageBox.Show(this, "请先选择包含客户总账单的目录。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            using var outDlg = new FolderBrowserDialog
+            {
+                Description = "选择拆分后各个客户对账单的输出目录",
+                SelectedPath = source
+            };
+            if (outDlg.ShowDialog(this) != DialogResult.OK) return;
+
+            var targetDir = outDlg.SelectedPath;
+            try
+            {
+                AppendLog($"开始按客户拆分账单至：{targetDir}");
+                var (custCount, totalRows, files) = await Task.Run(
+                    () => BillingExportService.SplitBillsByCustomer(source, targetDir, AppendLog));
+
+                if (custCount == 0)
+                {
+                    MessageBox.Show(this, "未找到包含「订单客户/发件客户」列的可拆分 Excel 文件。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (MessageBox.Show(this,
+                    $"拆分完成！共生成 {custCount} 份客户独立对账单（合计 {totalRows:N0} 票）。\n输出目录：{targetDir}\n\n是否立即打开输出目录？",
+                    "拆表导出成功", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                {
+                    Process.Start(new ProcessStartInfo { FileName = targetDir, UseShellExecute = true });
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"按客户拆表失败：{ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         public void CancelRunningTask()
         {
             _batchCts?.Cancel();
@@ -978,6 +1122,7 @@ namespace ExpressTools.UI.Controls
             _lblRuleCountSub.Text = configExists ? $"{Path.GetFileName(Config.GetResolvedRateFilePath())} 已就绪 →" : "缺少资费配置文件 →";
             _lblCompanyCountValue.Text = $"{companyCount} 家";
             _setupGuideBar.Visible = !configExists;
+            RefreshCostCompanyDropdown();
             if (_lblStep2 != null)
             {
                 _lblStep2.Text = ruleCount > 0 ? $"② 资费表已就绪 ({ruleCount}条) ✓" : "② 请先加载或生成资费表";

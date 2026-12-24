@@ -889,10 +889,10 @@ namespace ExpressTools.Tests
 
             var plain = ExpressTool.ExplainRulePlainChinese(rule, includeSamplePrices: true);
             Assert.Contains("一口价 1.8 元", plain);
-            Assert.Contains("首重 1kg = 2 元", plain);
-            Assert.Contains("起步操作费 3.09 元", plain);
-            Assert.Contains("每票固定额外加收 0.3 元", plain);
-            Assert.Contains("按整公斤每 kg 额外加收 2 元", plain);
+            Assert.Contains("首重 1kg=2 元", plain);
+            Assert.Contains("起步费 3.09 元", plain);
+            Assert.Contains("每票固定多收 0.3 元", plain);
+            Assert.Contains("每整kg多收 2 元", plain);
             Assert.Contains("常用重量速览：", plain);
         }
 
@@ -969,6 +969,571 @@ namespace ExpressTools.Tests
             finally
             {
                 try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void ExpressTool_ValidateRuleWarnings_DetectsAllCommonMistakes()
+        {
+            // 合法规则 -> 0 警告
+            var cleanRule = new Express
+            {
+                区间费用 = new List<区间费用>
+                {
+                    new() { 重量区间 = 3m, 首重重量 = 3m, 首重费用 = 2.5m, 续重重量 = 0m, 续重费用 = 0m },
+                    new()
+                    {
+                        重量区间 = 9999m,
+                        首重重量 = 3m,
+                        首重费用 = 2.5m,
+                        续重重量 = 1m,
+                        续重费用 = 0.8m,
+                        加收规则列表 = new List<加收规则明细>
+                        {
+                            new() { 起始重量 = 5m, 结束重量 = 10m, 加收金额 = 2m, 按公斤加收 = true }
+                        }
+                    }
+                }
+            };
+            Assert.Empty(ExpressTool.ValidateRuleWarnings(cleanRule));
+
+            // 刻意构造 5 类常见错误
+            var buggyRule = new Express
+            {
+                区间费用 = new List<区间费用>
+                {
+                    new() { 重量区间 = 2m, 首重重量 = 3m, 首重费用 = 4m, 续重重量 = 1m, 续重费用 = 0m }, // 上限<首重 + 步长>0但单价0
+                    new()
+                    {
+                        重量区间 = 2m, // 重复上限 + 缺少不封顶段
+                        首重重量 = 1m,
+                        首重费用 = 5m,
+                        续重重量 = 0m,
+                        续重费用 = 0m,
+                        加收规则列表 = new List<加收规则明细>
+                        {
+                            new() { 起始重量 = 5m, 结束重量 = 3m, 加收金额 = 2m, 按公斤加收 = false } // 结束<=起始
+                        }
+                    }
+                }
+            };
+            var warnings = ExpressTool.ValidateRuleWarnings(buggyRule);
+            Assert.Contains(warnings, w => w.Contains("相同的重量上限"));
+            Assert.Contains(warnings, w => w.Contains("不封顶"));
+            Assert.Contains(warnings, w => w.Contains("续重单价为 0"));
+            Assert.Contains(warnings, w => w.Contains("小于首重"));
+            Assert.Contains(warnings, w => w.Contains("永远不会触发"));
+        }
+
+        [Fact]
+        public void ExpressTool_ExplainIntervalAndAdditional_PlainChineseClarity()
+        {
+            var flat = new 区间费用 { 重量区间 = 1m, 首重重量 = 1m, 首重费用 = 1.8m, 续重重量 = 0m, 续重费用 = 0m };
+            Assert.Equal("0~1kg：一口价 1.8 元（不另收续重）", ExpressTool.ExplainIntervalPlainChinese(0m, flat));
+
+            var zeroFirst = new 区间费用 { 重量区间 = 9999m, 首重重量 = 0m, 首重费用 = 3.09m, 续重重量 = 1m, 续重费用 = 0.69m };
+            Assert.Contains("起步费 3.09 元 + 全重每 1kg 收 0.69 元", ExpressTool.ExplainIntervalPlainChinese(5m, zeroFirst));
+
+            var perKg = new 加收规则明细 { 起始重量 = 3m, 结束重量 = null, 加收金额 = 2m, 按公斤加收 = true };
+            var txt = ExpressTool.ExplainAdditionalRulePlainChinese(perKg);
+            Assert.Contains("满 3kg 起", txt);
+            Assert.Contains("每整kg多收 2 元", txt);
+            Assert.Contains("按 4kg×2=8 元", txt);
+
+            var invalidAdd = new 加收规则明细 { 起始重量 = 5m, 结束重量 = 5m, 加收金额 = 1m, 按公斤加收 = false };
+            Assert.Contains("永不触发", ExpressTool.ExplainAdditionalRulePlainChinese(invalidAdd));
+        }
+
+        [Fact]
+        public void ExcelImport_CleanTrackingNumber_HandlesScientificAndExcelWrappers()
+        {
+            Assert.Equal("777331339868982", ExcelImportService.CleanTrackingNumber(777331339868982d));
+            Assert.Equal("777331339868982", ExcelImportService.CleanTrackingNumber("=\"777331339868982\""));
+            Assert.Equal("YT1234567890", ExcelImportService.CleanTrackingNumber("'YT1234567890 "));
+            Assert.Equal("SF10001", ExcelImportService.CleanTrackingNumber("SF10001, SF10002"));
+            Assert.Equal("777331000000000", ExcelImportService.CleanTrackingNumber("7.77331E+14"));
+            Assert.Equal(string.Empty, ExcelImportService.CleanTrackingNumber("暂无单号"));
+            Assert.Equal(string.Empty, ExcelImportService.CleanTrackingNumber("-"));
+        }
+
+        [Theory]
+        [InlineData("广东省 广州市 天河区体育西路1号", "广东", "广州市")]
+        [InlineData("上海市浦东新区张江高科", "上海", "上海市")]
+        [InlineData("新疆维吾尔自治区乌鲁木齐市新市区", "新疆", "乌鲁木齐市")]
+        [InlineData("广西壮族自治区南宁市青秀区", "广西", "南宁市")]
+        [InlineData("深圳市南山区科技园", "广东", "深圳市")]
+        public void ExcelImport_ExtractProvinceCityFromAddress_WorksAcrossFormats(
+            string address, string expectedProv, string expectedCity)
+        {
+            Assert.True(ExcelImportService.ExtractProvinceCityFromAddress(address, out var prov, out var city));
+            Assert.Equal(expectedProv, prov);
+            Assert.Equal(expectedCity, city);
+        }
+
+        [Fact]
+        public void ExcelImport_CsvUtf8AndGbk_ErpAutoDetectAndQuotedFields()
+        {
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            var tempDir = Path.Combine(Path.GetTempPath(), "ExpressTools_ImportTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var dbPath = Path.Combine(tempDir, "test.db");
+                var db = new ExpressDatabase(dbPath);
+                var service = new ExcelImportService(db);
+
+                // 1. UTF-8 聚水潭 ERP 导出 CSV（包含引号内逗号及 ="..." 单号）
+                var jstCsv = Path.Combine(tempDir, "聚水潭导出.csv");
+                var jstContent =
+                    "线上订单号,内部订单号,快递单号,快递公司,店铺名称,货品摘要,实称重量,收货省,收货市,收货地址,出库时间\r\n" +
+                    "202612010001,INT-1,\"=\"\"777331339868982\"\"\",中通快递,官方旗舰店,\"保温杯,礼盒装\",1.25,广东省,深圳市,广东省深圳市南山区科技园1号,2026-12-01 10:30:00\r\n";
+                File.WriteAllText(jstCsv, jstContent, new System.Text.UTF8Encoding(false));
+
+                var analysis = service.AnalyzeFile(jstCsv);
+                Assert.True(analysis.HasImportableSheet);
+                Assert.Equal("CSV", analysis.FileFormat);
+                Assert.Equal("聚水潭 ERP", analysis.Sheets[0].DetectedProfile);
+                // 确认没有把“线上订单号”误认成快递单号
+                Assert.Equal(2, analysis.Sheets[0].ColumnMapping["ExpressNumId"]);
+
+                var res = service.ImportWithPlan(analysis, true);
+                Assert.True(res.Success);
+                Assert.Equal(1, res.Added);
+                var saved = db.GetExpressInfo("777331339868982");
+                Assert.NotNull(saved);
+                Assert.Equal("中通快递", saved.ExpressCompany);
+                Assert.Equal("官方旗舰店", saved.From);
+                Assert.Equal("保温杯,礼盒装", saved.ProductInfo);
+                Assert.Equal(1.25m, saved.Weight);
+
+                // 2. GBK 编码抖音小店 CSV（仅合并收货地址无独立省市）
+                var dyCsv = Path.Combine(tempDir, "抖店订单.csv");
+                var dyContent =
+                    "主订单编号,子订单编号,物流单号,快递公司,选购商品,收货地址\r\n" +
+                    "DY100001,DY100001-1,YT9988776655,圆通速递,纯棉毛巾,浙江省 杭州市 西湖区文三路99号\r\n";
+                File.WriteAllText(dyCsv, dyContent, System.Text.Encoding.GetEncoding("GB18030"));
+
+                var dyAnalysis = service.AnalyzeFile(dyCsv);
+                Assert.True(dyAnalysis.HasImportableSheet);
+                Assert.Equal("抖音小店订单", dyAnalysis.Sheets[0].DetectedProfile);
+                var dyRes = service.ImportWithPlan(dyAnalysis, true);
+                Assert.True(dyRes.Success);
+                Assert.Equal(1, dyRes.Added);
+                var dySaved = db.GetExpressInfo("YT9988776655");
+                Assert.NotNull(dySaved);
+                Assert.Equal("浙江", dySaved.ToProvince);
+                Assert.Equal("杭州市", dySaved.ToCity);
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void ExcelImport_OffsetHeaderRow_SpecMerge_GramConvert_AndCustomMapping()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "ExpressTools_OffsetTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var xlsxPath = Path.Combine(tempDir, "淘宝导出.xlsx");
+                using (var pkg = new ExcelPackage())
+                {
+                    var ws = pkg.Workbook.Worksheets.Add("订单明细");
+                    // 第 1-2 行为导出说明标题行
+                    ws.Cells[1, 1].Value = "淘宝/天猫订单导出报表";
+                    ws.Cells[2, 1].Value = "导出时间：2026-12-24（请勿修改表头）";
+                    // 第 3 行为真正表头
+                    ws.Cells[3, 1].Value = "订单编号";
+                    ws.Cells[3, 2].Value = "买家会员名";
+                    ws.Cells[3, 3].Value = "物流单号";
+                    ws.Cells[3, 4].Value = "宝贝标题";
+                    ws.Cells[3, 5].Value = "商品规格";
+                    ws.Cells[3, 6].Value = "实称重量(g)";
+                    ws.Cells[3, 7].Value = "收货地址";
+                    ws.Cells[3, 8].Value = "自定义店铺列";
+
+                    ws.Cells[4, 1].Value = "TB20261224001";
+                    ws.Cells[4, 2].Value = "buyer_abc";
+                    ws.Cells[4, 3].Value = 777331339868982d; // double 防止科学计数法失真
+                    ws.Cells[4, 4].Value = "无线吸尘器";
+                    ws.Cells[4, 5].Value = "白色旗舰版";
+                    ws.Cells[4, 6].Value = 1500m;
+                    ws.Cells[4, 7].Value = "广东省广州市天河区体育西路100号";
+                    ws.Cells[4, 8].Value = "华南主店";
+
+                    pkg.SaveAs(new FileInfo(xlsxPath));
+                }
+
+                var db = new ExpressDatabase(Path.Combine(tempDir, "test.db"));
+                var service = new ExcelImportService(db);
+
+                var analysis = service.AnalyzeFile(xlsxPath);
+                Assert.True(analysis.HasImportableSheet);
+                var sheet = analysis.Sheets[0];
+                Assert.Equal(2, sheet.HeaderRowIndex); // 0-based 第 3 行
+                Assert.Equal("淘宝/天猫/1688 订单", sheet.DetectedProfile);
+
+                // 自定义把第 7 列（自定义店铺列）映射为 From
+                sheet.ColumnMapping["From"] = 7;
+
+                var preview = service.BuildPreviewRows(sheet, 5);
+                Assert.Single(preview);
+                Assert.Equal("777331339868982", preview[0].ExpressNumId);
+                Assert.Equal("无线吸尘器 [白色旗舰版]", preview[0].ProductInfo);
+                Assert.Equal(1.5m, preview[0].Weight);
+                Assert.Equal("广东", preview[0].ToProvince);
+                Assert.Equal("广州市", preview[0].ToCity);
+                Assert.Equal("华南主店", preview[0].From);
+
+                var res = service.ImportWithPlan(analysis, true);
+                Assert.True(res.Success);
+                Assert.Equal(1, res.Added);
+                var saved = db.GetExpressInfo("777331339868982");
+                Assert.NotNull(saved);
+                Assert.Equal("华南主店", saved.From);
+                Assert.Equal(1.5m, saved.Weight);
+                Assert.Equal("无线吸尘器 [白色旗舰版]", saved.ProductInfo);
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void SkuWeightLibrary_RebuildMedian_PreservesLockedStandard()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "ExpressTools_SkuTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                using var db = new ExpressDatabase(Path.Combine(tempDir, "test.db"));
+                db.BulkUpsertExpressInfos(new List<ExpressInfo>
+                {
+                    new() { ExpressNumId = "S1", ProductInfo = "保温杯", Weight = 0.5m },
+                    new() { ExpressNumId = "S2", ProductInfo = "保温杯", Weight = 0.6m },
+                    new() { ExpressNumId = "S3", ProductInfo = "保温杯", Weight = 1.8m },
+                    new() { ExpressNumId = "S4", ProductInfo = "礼盒", Weight = 1200m } // >100 按克换算 1.2kg
+                }, true);
+
+                var (added, _, _) = db.RebuildSkuWeightStandardsFromLedger();
+                Assert.Equal(2, added);
+
+                var map = db.GetSkuWeightMap();
+                Assert.Equal(0.6m, map["保温杯"].MedianWeightKg);
+                Assert.Equal(0.6m, map["保温杯"].StandardWeightKg);
+                Assert.Equal(1.2m, map["礼盒"].StandardWeightKg);
+
+                // 人工锁定保温杯标准重为 0.55kg 后再次聚合，不应被覆盖
+                var cup = map["保温杯"];
+                cup.StandardWeightKg = 0.55m;
+                cup.IsLocked = true;
+                db.UpsertSkuWeightStandard(cup);
+                db.AddExpressInfo(new ExpressInfo { ExpressNumId = "S5", ProductInfo = "保温杯", Weight = 2.0m });
+
+                var (_, _, lockedSkipped) = db.RebuildSkuWeightStandardsFromLedger();
+                Assert.Equal(1, lockedSkipped);
+                var map2 = db.GetSkuWeightMap();
+                Assert.Equal(0.55m, map2["保温杯"].StandardWeightKg);
+                Assert.Equal(4, map2["保温杯"].SampleCount);
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void DisputeTracking_UpsertUpdateSummary_AndExcelExport()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "ExpressTools_DisputeTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                using var db = new ExpressDatabase(Path.Combine(tempDir, "test.db"));
+                var (added, _) = db.UpsertDisputeRecords(new[]
+                {
+                    new DisputeRecord { TrackingId = "D1", EntityName = "中通", Category = "资费多收", BillAmount = 10m, CalculatedAmount = 7m, ClaimAmount = 3m, Evidence = "差价3元" },
+                    new DisputeRecord { TrackingId = "D2", EntityName = "圆通", Category = "退件错收", BillAmount = 8m, CalculatedAmount = 0m, ClaimAmount = 8m, Evidence = "已退货" }
+                });
+                Assert.Equal(2, added);
+
+                var pending = db.QueryDisputeRecords(DisputeRecord.StatusPending);
+                Assert.Equal(2, pending.Count);
+                db.UpdateDisputeStatus(new[] { pending[0].Id }, DisputeRecord.StatusRecovered);
+
+                var sum = db.GetDisputeSummary();
+                Assert.Equal(2, sum.TotalCount);
+                Assert.Equal(1, sum.RecoveredCount);
+                Assert.Equal(1, sum.PendingCount);
+                Assert.Equal(8m, sum.TotalRecoveredAmount);
+                Assert.Equal(3m, sum.PendingClaimAmount);
+
+                var claimXlsx = Path.Combine(tempDir, "申诉核减表.xlsx");
+                BillingExportService.ExportDisputeRecordsExcel(db.QueryDisputeRecords("All"), claimXlsx);
+                Assert.True(File.Exists(claimXlsx));
+                using var pkg = new ExcelPackage(new FileInfo(claimXlsx));
+                Assert.Equal(2, pkg.Workbook.Worksheets.Count);
+                Assert.Equal("申诉汇总", pkg.Workbook.Worksheets[0].Name);
+                Assert.Equal("申诉明细清单", pkg.Workbook.Worksheets[1].Name);
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public async Task ReconcileAudit_DuplicateGhostCancelledSkuAndSurcharge_Detected()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "ExpressTools_AuditExt_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                Config.AutoBackupBeforeReconcile = false;
+                Config.EnableSurchargeAudit = true;
+                Config.OversizeSingleSideCm = 120m;
+
+                ExpressTool.LoadRules(new List<Express>
+                {
+                    new()
+                    {
+                        快递公司名称 = "测试中通",
+                        省份 = "新疆",
+                        市 = "",
+                        生效日期 = new DateTime(2025, 1, 1),
+                        过期日期 = new DateTime(2030, 12, 31),
+                        区间费用 = new List<区间费用>
+                        {
+                            new() { 重量区间 = 100m, 首重重量 = 1m, 首重费用 = 5m, 续重重量 = 1m, 续重费用 = 2m }
+                        }
+                    }
+                });
+
+                using var db = new ExpressDatabase(Path.Combine(tempDir, "test.db"));
+                db.BulkUpsertExpressInfos(new List<ExpressInfo>
+                {
+                    new() { ExpressNumId = "T_OK", ProductInfo = "水杯", OrderStatus = "已退货", Weight = 1m, CreateTime = new DateTime(2026, 12, 1) },
+                    new() { ExpressNumId = "T_SKU", ProductInfo = "重货SKU", Weight = 1m, CreateTime = new DateTime(2026, 12, 2) }
+                }, true);
+                db.UpsertSkuWeightStandard(new SkuWeightStandard { ProductInfo = "重货SKU", StandardWeightKg = 1.0m, IsLocked = true });
+
+                var billPath = Path.Combine(tempDir, "账单.xlsx");
+                using (var pkg = new ExcelPackage())
+                {
+                    var ws = pkg.Workbook.Worksheets.Add("Sheet1");
+                    ws.Cells[1, 1].Value = "运单号";
+                    ws.Cells[1, 2].Value = "发货网点";
+                    ws.Cells[1, 3].Value = "目的省";
+                    ws.Cells[1, 4].Value = "结算重量";
+                    ws.Cells[1, 5].Value = "运费结算";
+                    ws.Cells[1, 6].Value = "长宽高";
+
+                    // 行2：退件仍收费 + 偏远 + 超长
+                    ws.Cells[2, 1].Value = "T_OK"; ws.Cells[2, 2].Value = "测试中通"; ws.Cells[2, 3].Value = "新疆"; ws.Cells[2, 4].Value = 1m; ws.Cells[2, 5].Value = 10m; ws.Cells[2, 6].Value = "130*20*20";
+                    // 行3：同批重复结算
+                    ws.Cells[3, 1].Value = "T_OK"; ws.Cells[3, 2].Value = "测试中通"; ws.Cells[3, 3].Value = "新疆"; ws.Cells[3, 4].Value = 1m; ws.Cells[3, 5].Value = 10m;
+                    // 行4：幽灵单号（台账无记录）
+                    ws.Cells[4, 1].Value = "T_GHOST"; ws.Cells[4, 2].Value = "测试中通"; ws.Cells[4, 3].Value = "新疆"; ws.Cells[4, 4].Value = 1m; ws.Cells[4, 5].Value = 5m;
+                    // 行5：超SKU标准重（1.0kg vs 账单 3.0kg）
+                    ws.Cells[5, 1].Value = "T_SKU"; ws.Cells[5, 2].Value = "测试中通"; ws.Cells[5, 3].Value = "新疆"; ws.Cells[5, 4].Value = 3m; ws.Cells[5, 5].Value = 9m;
+                    pkg.SaveAs(new FileInfo(billPath));
+                }
+
+                var processor = new ExcelFeeProcessor(db);
+                var report = await processor.ProcessExcelFilesAsync(tempDir, isBranch: false);
+
+                Assert.Equal(1, report.DuplicateRows);
+                Assert.Equal(2, report.CancelledChargeRows); // 行2和行3均为 T_OK（已退货）
+                Assert.Equal(1, report.GhostRows);
+                Assert.Equal(1, report.SkuOverweightRows);
+
+                var note = ExcelFeeProcessor.DetectSurchargeReminder("新疆", "", "", "130*20*20", 35m);
+                Assert.Contains("超长件", note);
+                Assert.Contains("超重件", note);
+                Assert.Contains("偏远/乡镇提醒", note);
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public async Task BranchMode_GrossProfit_And_SplitBillsByCustomer()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "ExpressTools_BranchProfit_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                Config.AutoBackupBeforeReconcile = false;
+                ExpressTool.LoadRules(new List<Express>
+                {
+                    new()
+                    {
+                        快递公司名称 = "客户A", 省份 = "广东", 生效日期 = new DateTime(2025, 1, 1), 过期日期 = new DateTime(2030, 12, 31),
+                        区间费用 = new List<区间费用> { new() { 重量区间 = 20m, 首重重量 = 1m, 首重费用 = 6m, 续重重量 = 1m, 续重费用 = 1m } }
+                    },
+                    new()
+                    {
+                        快递公司名称 = "客户B", 省份 = "广东", 生效日期 = new DateTime(2025, 1, 1), 过期日期 = new DateTime(2030, 12, 31),
+                        区间费用 = new List<区间费用> { new() { 重量区间 = 20m, 首重重量 = 1m, 首重费用 = 3m, 续重重量 = 1m, 续重费用 = 1m } } // 倒贴
+                    },
+                    new()
+                    {
+                        快递公司名称 = "总部成本", 省份 = "广东", 生效日期 = new DateTime(2025, 1, 1), 过期日期 = new DateTime(2030, 12, 31),
+                        区间费用 = new List<区间费用> { new() { 重量区间 = 20m, 首重重量 = 1m, 首重费用 = 4m, 续重重量 = 1m, 续重费用 = 1m } }
+                    }
+                });
+
+                var billPath = Path.Combine(tempDir, "网点总表.xlsx");
+                using (var pkg = new ExcelPackage())
+                {
+                    var ws = pkg.Workbook.Worksheets.Add("明细");
+                    ws.Cells[1, 1].Value = "运单号"; ws.Cells[1, 2].Value = "订单客户"; ws.Cells[1, 3].Value = "目的省"; ws.Cells[1, 4].Value = "重量";
+                    ws.Cells[2, 1].Value = "B1"; ws.Cells[2, 2].Value = "客户A"; ws.Cells[2, 3].Value = "广东"; ws.Cells[2, 4].Value = 1m;
+                    ws.Cells[3, 1].Value = "B2"; ws.Cells[3, 2].Value = "客户B"; ws.Cells[3, 3].Value = "广东"; ws.Cells[3, 4].Value = 1m;
+                    pkg.SaveAs(new FileInfo(billPath));
+                }
+
+                var processor = new ExcelFeeProcessor(null);
+                var report = await processor.ProcessExcelFilesAsync(tempDir, isBranch: true, costEntityName: "总部成本");
+                Assert.Equal(8m, report.TotalCostAmount);
+                Assert.Equal(1m, report.TotalGrossProfit); // (6-4) + (3-4) = +1
+                Assert.Equal(1, report.NegativeProfitRows);
+
+                var splitOut = Path.Combine(tempDir, "split");
+                var (custCount, totalRows, files) = BillingExportService.SplitBillsByCustomer(billPath, splitOut);
+                Assert.Equal(2, custCount);
+                Assert.Equal(2, totalRows);
+                Assert.All(files, f => Assert.True(File.Exists(f)));
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void CarrierSimulation_RankingAndProvinceOptimalRoutes_AndExcelExport()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "ExpressTools_SimTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                ExpressTool.LoadRules(new List<Express>
+                {
+                    new() { 快递公司名称 = "A快递", 省份 = "广东", 生效日期 = new DateTime(2025, 1, 1), 过期日期 = new DateTime(2030, 12, 31), 区间费用 = new() { new() { 重量区间 = 20m, 首重重量 = 1m, 首重费用 = 3m, 续重重量 = 1m, 续重费用 = 1m } } },
+                    new() { 快递公司名称 = "A快递", 省份 = "浙江", 生效日期 = new DateTime(2025, 1, 1), 过期日期 = new DateTime(2030, 12, 31), 区间费用 = new() { new() { 重量区间 = 20m, 首重重量 = 1m, 首重费用 = 8m, 续重重量 = 1m, 续重费用 = 2m } } },
+                    new() { 快递公司名称 = "B快递", 省份 = "广东", 生效日期 = new DateTime(2025, 1, 1), 过期日期 = new DateTime(2030, 12, 31), 区间费用 = new() { new() { 重量区间 = 20m, 首重重量 = 1m, 首重费用 = 6m, 续重重量 = 1m, 续重费用 = 1m } } },
+                    new() { 快递公司名称 = "B快递", 省份 = "浙江", 生效日期 = new DateTime(2025, 1, 1), 过期日期 = new DateTime(2030, 12, 31), 区间费用 = new() { new() { 重量区间 = 20m, 首重重量 = 1m, 首重费用 = 4m, 续重重量 = 1m, 续重费用 = 1m } } }
+                });
+
+                var orders = new List<SimulationOrderInput>
+                {
+                    new() { TrackingId = "1", Province = "广东", WeightKg = 1m, CurrentAmount = 7m },
+                    new() { TrackingId = "2", Province = "浙江", WeightKg = 1m, CurrentAmount = 9m }
+                };
+
+                var report = CarrierSimulationService.SimulateOrders(orders, "测试样本");
+                Assert.Equal(2, report.TotalOrders);
+                Assert.Equal(10m, report.BestSingleTotalFee); // B=10, A=11
+                Assert.Equal(7m, report.OptimalComboTotalFee); // 广东A(3) + 浙江B(4) = 7
+                Assert.Equal(3m, report.ComboSavingVsBestSingle);
+                Assert.Equal(9m, report.ComboSavingVsBaseline);
+
+                var outPath = Path.Combine(tempDir, "sim.xlsx");
+                CarrierSimulationService.ExportSimulationReportExcel(report, outPath);
+                Assert.True(File.Exists(outPath));
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void WorkspaceAndBackup_TemplatesRoundtrip_AndZipBackup()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "ExpressTools_WsTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                // 1. 导入模板保存与重合度匹配
+                var tplPath = Path.Combine(tempDir, "tpl.json");
+                ExpressTools.helper.WorkspaceProfileManager.SaveImportTemplate(new ImportMappingTemplate
+                {
+                    Name = "自研ERP",
+                    Headers = new List<string> { "运单编号A", "重量A", "收件地址A", "店铺A" },
+                    ColumnMappingByHeader = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["运单编号A"] = "ExpressNumId",
+                        ["重量A"] = "Weight",
+                        ["收件地址A"] = "ToAddress"
+                    }
+                }, tplPath);
+
+                var matched = ExpressTools.helper.WorkspaceProfileManager.FindBestMatchingTemplate(
+                    new[] { "运单编号A", "重量A", "收件地址A", "额外列" }, 0.65, tplPath);
+                Assert.NotNull(matched);
+                Assert.Equal("自研ERP", matched.Name);
+
+                var applied = ExpressTools.helper.WorkspaceProfileManager.ApplyTemplateToHeaders(
+                    matched, new[] { "额外列", "运单编号A", "重量A" });
+                Assert.Equal(1, applied["ExpressNumId"]);
+                Assert.Equal(2, applied["Weight"]);
+
+                // 2. 多账套增删改查
+                var wsPath = Path.Combine(tempDir, "ws.json");
+                ExpressTools.helper.WorkspaceProfileManager.AddOrUpdateWorkspace(new WorkspaceProfile { Name = "账套1", DatabasePath = "a.db" }, wsPath);
+                ExpressTools.helper.WorkspaceProfileManager.AddOrUpdateWorkspace(new WorkspaceProfile { Name = "账套2", DatabasePath = "b.db" }, wsPath);
+                Assert.True(ExpressTools.helper.WorkspaceProfileManager.DeleteWorkspace("账套1", wsPath));
+
+                // 3. 数据库压缩备份
+                var dbPath = Path.Combine(tempDir, "backup_src.db");
+                using (var db = new ExpressDatabase(dbPath))
+                {
+                    db.AddExpressInfo(new ExpressInfo { ExpressNumId = "BK1", ProductInfo = "测试" });
+                }
+                var zipPath = ExpressTools.helper.WorkspaceProfileManager.BackupDatabaseToZip(dbPath, Path.Combine(tempDir, "backups"), keepCount: 2);
+                Assert.NotNull(zipPath);
+                Assert.True(File.Exists(zipPath));
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void AnalyticsSnapshot_MonthlyCompanyProvinceSkuAggregation()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "ExpressTools_Analytics_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                using var db = new ExpressDatabase(Path.Combine(tempDir, "test.db"));
+                var now = DateTime.Now;
+                db.BulkUpsertExpressInfos(new List<ExpressInfo>
+                {
+                    new() { ExpressNumId = "A1", ExpressCompany = "中通", ToProvince = "广东", ProductInfo = "高价品", ChargeableAmount = 10m, CalculatedFee = 8m, CreateTime = now },
+                    new() { ExpressNumId = "A2", ExpressCompany = "中通", ToProvince = "广东", ProductInfo = "高价品", ChargeableAmount = 12m, CalculatedFee = 12m, CreateTime = now },
+                    new() { ExpressNumId = "A3", ExpressCompany = "圆通", ToProvince = "浙江", ProductInfo = "常规品", ChargeableAmount = 5m, CalculatedFee = 5m, CreateTime = now.AddMonths(-1) }
+                }, true);
+
+                var (monthly, companies, provinces, skus) = db.GetAnalyticsSnapshot(6);
+                Assert.Equal(2, monthly.Count);
+                Assert.Equal("中通", companies[0].Name);
+                Assert.Equal(2, companies[0].OrderCount);
+                Assert.Equal(1, companies[0].OverchargeCount);
+                Assert.Equal("广东", provinces[0].Name);
+                Assert.Equal("高价品", skus[0].Name);
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
             }
         }
     }

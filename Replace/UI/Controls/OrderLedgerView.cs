@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using ExpressTools.UI.Dialogs;
 using Timer = System.Threading.Timer;
 
 namespace ExpressTools.UI.Controls
@@ -56,6 +58,7 @@ namespace ExpressTools.UI.Controls
         private Button _btnSendToQuote;
         private Button _btnMaintenance;
         private ContextMenuStrip _maintenanceMenu;
+        private ToolTip _toolTip;
         private Label _lblHitCount;
         private Panel _statsStrip;
         private Label _lblStatsSummary;
@@ -79,6 +82,7 @@ namespace ExpressTools.UI.Controls
             BuildLayout();
             SetupMenus();
             SetupDataGridView();
+            SetupDragAndDrop();
         }
 
         protected override void Dispose(bool disposing)
@@ -90,6 +94,8 @@ namespace ExpressTools.UI.Controls
                 _queryCts?.Cancel();
                 _queryCts?.Dispose();
                 _queryCts = null;
+                _toolTip?.Dispose();
+                _toolTip = null;
                 _maintenanceMenu?.Dispose();
                 _rowContextMenu?.Dispose();
                 _bindingSource.Dispose();
@@ -285,9 +291,11 @@ namespace ExpressTools.UI.Controls
                 Padding = new Padding(0, 2, 0, 0)
             };
 
-            _btnImport = new Button { Text = "导入 Excel 记录", Width = 136, Height = 32, Margin = new Padding(0, 0, 8, 0) };
+            _toolTip = new ToolTip();
+            _btnImport = new Button { Text = "智能导入订单/账单", Width = 154, Height = 32, Margin = new Padding(0, 0, 8, 0) };
             UiTheme.StylePrimaryButton(_btnImport, 32);
             _btnImport.Click += BtnImport_Click;
+            _toolTip.SetToolTip(_btnImport, "支持 .xlsx / .xls / .csv；自动识别聚水潭、旺店通、淘宝、拼多多、抖音、京东及快递网点账单；支持多选或直接拖拽文件到列表导入");
 
             _btnRefresh = new Button { Text = "刷新", Width = 74, Height = 32, Margin = new Padding(0, 0, 8, 0) };
             UiTheme.StyleSecondaryButton(_btnRefresh, 32);
@@ -297,14 +305,24 @@ namespace ExpressTools.UI.Controls
             UiTheme.StyleSuccessButton(_btnSendToQuote, 32);
             _btnSendToQuote.Click += (_, _) => SendSelectedOrderToQuote();
 
-            _btnMaintenance = new Button { Text = "数据维护 ▾", Width = 104, Height = 32, Margin = new Padding(0) };
+            _btnMaintenance = new Button { Text = "数据维护 ▾", Width = 104, Height = 32, Margin = new Padding(0, 0, 8, 0) };
             UiTheme.StyleSecondaryButton(_btnMaintenance, 32);
             _btnMaintenance.Click += (_, _) => _maintenanceMenu.Show(_btnMaintenance, new Point(0, _btnMaintenance.Height));
+
+            var btnSkuLib = new Button { Text = "SKU 标准重", Width = 104, Height = 32, Margin = new Padding(0) };
+            UiTheme.StyleSecondaryButton(btnSkuLib, 32);
+            btnSkuLib.Click += (_, _) =>
+            {
+                using var dlg = new SkuWeightLibraryDialog(_db);
+                dlg.ShowDialog(this);
+            };
+            _toolTip.SetToolTip(btnSkuLib, "管理商品标准重量档案（支持一键聚合历史中位数与人工锁定，对账时自动核查超重）");
 
             leftTools.Controls.Add(_btnImport);
             leftTools.Controls.Add(_btnRefresh);
             leftTools.Controls.Add(_btnSendToQuote);
             leftTools.Controls.Add(_btnMaintenance);
+            leftTools.Controls.Add(btnSkuLib);
 
             _lblHitCount = new Label
             {
@@ -1025,14 +1043,117 @@ namespace ExpressTools.UI.Controls
 
         #region 数据导入与维护操作
 
-        private async void BtnImport_Click(object sender, EventArgs e)
+        private static readonly HashSet<string> SupportedImportExtensions = new(StringComparer.OrdinalIgnoreCase)
         {
-            using var dialog = new OpenFileDialog { Filter = "Excel文件|*.xlsx;*.xls" };
-            if (dialog.ShowDialog(this) != DialogResult.OK)
+            ".xlsx", ".xls", ".csv"
+        };
+
+        private void SetupDragAndDrop()
+        {
+            AllowDrop = true;
+            DragEnter += OnImportDragEnter;
+            DragDrop += OnImportDragDrop;
+
+            if (_gridOrders != null)
+            {
+                _gridOrders.AllowDrop = true;
+                _gridOrders.DragEnter += OnImportDragEnter;
+                _gridOrders.DragDrop += OnImportDragDrop;
+            }
+        }
+
+        private static void OnImportDragEnter(object sender, DragEventArgs e)
+        {
+            if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files != null && files.Any(f => SupportedImportExtensions.Contains(Path.GetExtension(f))))
+                {
+                    e.Effect = DragDropEffects.Copy;
+                    return;
+                }
+            }
+            e.Effect = DragDropEffects.None;
+        }
+
+        private async void OnImportDragDrop(object sender, DragEventArgs e)
+        {
+            if (e.Data?.GetData(DataFormats.FileDrop) is not string[] rawFiles)
                 return;
 
+            var validFiles = rawFiles
+                .Where(f => File.Exists(f) && SupportedImportExtensions.Contains(Path.GetExtension(f)))
+                .ToArray();
+
+            if (validFiles.Length == 0)
+            {
+                MessageBox.Show(this, "未检测到支持的订单/账单文件（支持 .xlsx / .xls / .csv）。",
+                    "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            await ImportFilesAsync(validFiles);
+        }
+
+        private async void BtnImport_Click(object sender, EventArgs e)
+        {
+            using var dialog = new OpenFileDialog
+            {
+                Title = "选择要导入的订单/账单文件（支持多选）",
+                Filter = "订单/账单文件 (*.xlsx;*.xls;*.csv)|*.xlsx;*.xls;*.csv|Excel 工作簿 (*.xlsx;*.xls)|*.xlsx;*.xls|CSV 表格 (*.csv)|*.csv|所有文件 (*.*)|*.*",
+                Multiselect = true
+            };
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.FileNames.Length == 0)
+                return;
+
+            await ImportFilesAsync(dialog.FileNames);
+        }
+
+        private async Task ImportFilesAsync(string[] files)
+        {
+            if (files == null || files.Length == 0)
+                return;
+
+            var importService = new ExcelImportService(_db);
+
+            // 单文件：先智能分析并弹出可视化预览与列映射确认窗
+            if (files.Length == 1)
+            {
+                var filePath = files[0];
+                StatusReported?.Invoke($"正在智能识别文件：{Path.GetFileName(filePath)}…");
+                var analysis = await Task.Run(() => importService.AnalyzeFile(filePath));
+                if (!string.IsNullOrEmpty(analysis.ErrorMessage))
+                {
+                    MessageBox.Show(this, analysis.ErrorMessage, "无法解析文件",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    StatusReported?.Invoke("就绪");
+                    return;
+                }
+
+                using var previewDlg = new ImportPreviewDialog(analysis, importService);
+                if (previewDlg.ShowDialog(this) != DialogResult.OK)
+                {
+                    StatusReported?.Invoke("已取消导入");
+                    return;
+                }
+
+                await ExecuteWithProgressAsync(importService, new[] { analysis }, previewDlg.UpdateExisting);
+                return;
+            }
+
+            // 多文件：自动识别并批量导入
+            await ExecuteBatchFilesAsync(importService, files);
+        }
+
+        private async Task ExecuteWithProgressAsync(
+            ExcelImportService importService,
+            IReadOnlyList<ExcelImportService.ImportFileAnalysis> plans,
+            bool updateExisting)
+        {
             ProgressForm progressForm = null;
             CancellationTokenSource cts = null;
+            int totalAdded = 0, totalUpdated = 0;
+
             try
             {
                 progressForm = new ProgressForm();
@@ -1041,23 +1162,43 @@ namespace ExpressTools.UI.Controls
                 progressForm.CancellationRequested += () => { if (!cts.IsCancellationRequested) cts.Cancel(); };
                 progressForm.Show(this);
 
-                var importService = new ExcelImportService(_db);
-                importService.ProgressChanged += (processed, total, msg) =>
+                int currentIndex = 0;
+                ExcelImportService.ProgressHandler handler = (processed, total, msg) =>
                 {
                     if (progressForm.IsCancellationRequested || progressForm.IsDisposed) return;
                     var percent = total > 0 ? (int)((double)processed / total * 100) : 0;
-                    progressForm.UpdateProgress(percent, $"{msg} ({processed}/{total})");
+                    var prefix = plans.Count > 1 ? $"[{currentIndex}/{plans.Count}] " : string.Empty;
+                    progressForm.UpdateProgress(percent, $"{prefix}{msg} ({processed}/{total})");
                 };
+                importService.ProgressChanged += handler;
 
-                var result = await Task.Run(
-                    () => importService.ImportFromExcel(dialog.FileName, true, cts.Token),
-                    cts.Token);
+                ExcelImportService.ImportResult lastResult = null;
+                try
+                {
+                    for (int i = 0; i < plans.Count; i++)
+                    {
+                        currentIndex = i + 1;
+                        var plan = plans[i];
+                        lastResult = await Task.Run(
+                            () => importService.ImportWithPlan(plan, updateExisting, cts.Token),
+                            cts.Token);
+                        totalAdded += lastResult.Added;
+                        totalUpdated += lastResult.Updated;
+                    }
+                }
+                finally
+                {
+                    importService.ProgressChanged -= handler;
+                }
 
-                progressForm.Complete(result.Success ? "导入成功完成" : result.Message);
-                MessageBox.Show(result.Message, result.Success ? "成功" : "完成",
-                    MessageBoxButtons.OK, result.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                if (lastResult != null)
+                {
+                    progressForm.Complete(lastResult.Success ? "导入成功完成" : lastResult.Message);
+                    MessageBox.Show(this, lastResult.Message, lastResult.Success ? "成功" : "完成",
+                        MessageBoxButtons.OK, lastResult.Success ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                }
 
-                if (result.Added > 0 || result.Updated > 0)
+                if (totalAdded > 0 || totalUpdated > 0)
                 {
                     await RefreshDataAsync();
                     DataChanged?.Invoke();
@@ -1072,7 +1213,103 @@ namespace ExpressTools.UI.Controls
             catch (Exception ex)
             {
                 progressForm?.Complete($"导入失败: {ex.Message}");
-                MessageBox.Show($"发生错误：{ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, $"发生错误：{ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (progressForm != null && !progressForm.IsDisposed)
+                {
+                    await Task.Delay(250);
+                    progressForm.Close();
+                    progressForm.Dispose();
+                }
+                cts?.Dispose();
+            }
+        }
+
+        private async Task ExecuteBatchFilesAsync(ExcelImportService importService, string[] files)
+        {
+            ProgressForm progressForm = null;
+            CancellationTokenSource cts = null;
+            int totalAdded = 0, totalUpdated = 0, totalSkipped = 0, totalFailedFiles = 0;
+            var fileSummaries = new List<string>();
+
+            try
+            {
+                progressForm = new ProgressForm();
+                progressForm.ResetCancellation();
+                cts = new CancellationTokenSource();
+                progressForm.CancellationRequested += () => { if (!cts.IsCancellationRequested) cts.Cancel(); };
+                progressForm.Show(this);
+
+                int currentIndex = 0;
+                string currentFileName = string.Empty;
+                ExcelImportService.ProgressHandler handler = (processed, total, msg) =>
+                {
+                    if (progressForm.IsCancellationRequested || progressForm.IsDisposed) return;
+                    var percent = total > 0 ? (int)((double)processed / total * 100) : 0;
+                    progressForm.UpdateProgress(percent, $"[{currentIndex}/{files.Length}] {currentFileName} - {msg} ({processed}/{total})");
+                };
+                importService.ProgressChanged += handler;
+
+                try
+                {
+                    for (int i = 0; i < files.Length; i++)
+                    {
+                        cts.Token.ThrowIfCancellationRequested();
+                        currentIndex = i + 1;
+                        currentFileName = Path.GetFileName(files[i]);
+                        progressForm.UpdateProgress(0, $"[{currentIndex}/{files.Length}] 正在分析 {currentFileName}…");
+
+                        var analysis = await Task.Run(() => importService.AnalyzeFile(files[i]), cts.Token);
+                        if (!string.IsNullOrEmpty(analysis.ErrorMessage) || !analysis.HasImportableSheet)
+                        {
+                            totalFailedFiles++;
+                            var reason = !string.IsNullOrEmpty(analysis.ErrorMessage)
+                                ? analysis.ErrorMessage
+                                : "未识别出快递单号列";
+                            fileSummaries.Add($"• {currentFileName}：跳过（{reason}）");
+                            continue;
+                        }
+
+                        var res = await Task.Run(() => importService.ImportWithPlan(analysis, true, cts.Token), cts.Token);
+                        totalAdded += res.Added;
+                        totalUpdated += res.Updated;
+                        totalSkipped += res.Skipped;
+                        var profileTag = res.DetectedProfiles.Count > 0 ? string.Join("/", res.DetectedProfiles) : "通用识别";
+                        fileSummaries.Add($"• {currentFileName} [{profileTag}]：新增 {res.Added}，更新 {res.Updated}，跳过 {res.Skipped}");
+                    }
+                }
+                finally
+                {
+                    importService.ProgressChanged -= handler;
+                }
+
+                progressForm.Complete($"批量导入完成（{files.Length} 个文件）");
+                var summaryMsg = $"批量导入完成：共 {files.Length} 个文件，新增 {totalAdded} 条，更新 {totalUpdated} 条，跳过 {totalSkipped} 条" +
+                                 (totalFailedFiles > 0 ? $"，未导入文件 {totalFailedFiles} 个" : string.Empty) +
+                                 "\n\n明细：\n" + string.Join("\n", fileSummaries.Take(15)) +
+                                 (fileSummaries.Count > 15 ? $"\n…等共 {fileSummaries.Count} 项" : string.Empty);
+
+                MessageBox.Show(this, summaryMsg, "批量导入汇总", MessageBoxButtons.OK,
+                    totalFailedFiles > 0 && totalAdded == 0 && totalUpdated == 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+
+                if (totalAdded > 0 || totalUpdated > 0)
+                {
+                    await RefreshDataAsync();
+                    DataChanged?.Invoke();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                progressForm?.Complete("批量导入已取消");
+                await RefreshDataAsync();
+                DataChanged?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                progressForm?.Complete($"批量导入失败: {ex.Message}");
+                MessageBox.Show(this, $"发生错误：{ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {

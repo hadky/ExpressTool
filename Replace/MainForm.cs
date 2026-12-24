@@ -21,6 +21,7 @@ namespace ExpressTools
             Reconcile,
             Quote,
             Ledger,
+            Analytics,
             Rules
         }
 
@@ -50,6 +51,7 @@ namespace ExpressTools
         private ReconcileView _reconcileView;
         private QuoteCalculatorView _quoteView;
         private OrderLedgerView _ledgerView;
+        private AnalyticsView _analyticsView;
         private RateRulesView _rulesView;
 
         private readonly List<NavButtonItem> _navItems = new();
@@ -83,12 +85,15 @@ namespace ExpressTools
             if (e.Control && e.KeyCode == Keys.D1) { SwitchToPage(NavPage.Reconcile); e.Handled = true; }
             else if (e.Control && e.KeyCode == Keys.D2) { SwitchToPage(NavPage.Quote); e.Handled = true; }
             else if (e.Control && e.KeyCode == Keys.D3) { SwitchToPage(NavPage.Ledger); e.Handled = true; }
-            else if (e.Control && e.KeyCode == Keys.D4) { SwitchToPage(NavPage.Rules); e.Handled = true; }
+            else if (e.Control && e.KeyCode == Keys.D4) { SwitchToPage(NavPage.Analytics); e.Handled = true; }
+            else if (e.Control && e.KeyCode == Keys.D5) { SwitchToPage(NavPage.Rules); e.Handled = true; }
             else if (e.KeyCode == Keys.F5)
             {
                 e.Handled = true;
                 if (_currentPage == NavPage.Ledger)
                     await _ledgerView.RefreshDataAsync();
+                else if (_currentPage == NavPage.Analytics)
+                    _analyticsView.RefreshAll();
                 else if (_currentPage == NavPage.Quote)
                     _quoteView.CalculateQuotes(silentOnInvalidWeight: true);
                 else
@@ -230,8 +235,9 @@ namespace ExpressTools
             AddNavItem(navHost, NavPage.Reconcile, "批量对账中心", "批量核对中心", "拖入或选择账单目录，自动识别差异并生成分析报表");
             AddNavItem(navHost, NavPage.Quote, "运费试算比价", "运费试算与比价", "多快递横向实时比价，逐项拆解首重、续重与加收公式");
             AddNavCategory(navHost, "数据与配置");
-            AddNavItem(navHost, NavPage.Ledger, "内部单号台账", "内部单号台账", "历史单号检索、Excel 批量导入、数据分析与相似品维护");
-            AddNavItem(navHost, NavPage.Rules, "资费规则管理", "资费规则与系统设置", "集中查看与可视化编辑资费规则，双击即可带入试算验证");
+            AddNavItem(navHost, NavPage.Ledger, "内部单号台账", "内部单号台账", "历史单号检索、多格式 ERP 智能导入、SKU 标准重与维护");
+            AddNavItem(navHost, NavPage.Analytics, "经营看板决策", "经营看板与决策", "月度经营趋势、换快递降本模拟测算与申诉核减追踪");
+            AddNavItem(navHost, NavPage.Rules, "资费规则管理", "资费规则与系统设置", "集中查看与可视化编辑资费规则，多账套切换与备份");
 
             var sideFooter = new Panel
             {
@@ -323,20 +329,23 @@ namespace ExpressTools
                 BackColor = UiTheme.PageBg
             };
 
-            // 创建四大工作区视图
+            // 创建五大工作区视图
             _reconcileView = new ReconcileView(_db) { Dock = DockStyle.Fill };
             _quoteView = new QuoteCalculatorView { Dock = DockStyle.Fill, Visible = false };
             _ledgerView = new OrderLedgerView(_db) { Dock = DockStyle.Fill, Visible = false };
+            _analyticsView = new AnalyticsView(_db) { Dock = DockStyle.Fill, Visible = false };
             _rulesView = new RateRulesView { Dock = DockStyle.Fill, Visible = false };
 
             _navItems[0].View = _reconcileView;
             _navItems[1].View = _quoteView;
             _navItems[2].View = _ledgerView;
-            _navItems[3].View = _rulesView;
+            _navItems[3].View = _analyticsView;
+            _navItems[4].View = _rulesView;
 
             _contentHost.Controls.Add(_reconcileView);
             _contentHost.Controls.Add(_quoteView);
             _contentHost.Controls.Add(_ledgerView);
+            _contentHost.Controls.Add(_analyticsView);
             _contentHost.Controls.Add(_rulesView);
 
             rightHost.Controls.Add(_contentHost);
@@ -475,7 +484,15 @@ namespace ExpressTools
                 _quoteView.ApplyDefaultDestination();
                 _quoteView.CalculateQuotes(silentOnInvalidWeight: true);
             };
+            _reconcileView.DisputesExported += () => _analyticsView.RefreshDisputeGrid();
+            _analyticsView.StatusReported += UpdateStatusText;
             _rulesView.DatabaseChanged += async newDbPath => await SwitchDatabaseAsync(newDbPath);
+            _rulesView.WorkspaceSwitched += async profile =>
+            {
+                await SwitchDatabaseAsync(Config.GetResolvedDatabasePath());
+                SetUsageRole(profile.UsageRole, saveToConfig: false);
+                await LoadRateRuleAsync();
+            };
             _rulesView.NavigateToReconcileRequested += () => SwitchToPage(NavPage.Reconcile);
             _rulesView.NavigateToLedgerRequested += () => SwitchToPage(NavPage.Ledger);
             _rulesView.NavigateToQuoteRequested += () => SwitchToPage(NavPage.Quote);
@@ -500,6 +517,7 @@ namespace ExpressTools
 
                 _reconcileView.SetDatabase(_db);
                 _ledgerView.SetDatabase(_db);
+                _analyticsView.SetDatabase(_db);
                 oldDb?.Dispose();
 
                 await RefreshOrderCountStatAsync();
@@ -533,7 +551,8 @@ namespace ExpressTools
             _navItems[1].Title = isBranch ? "客户报价查询与导出" : "运费试算与比价";
             _navItems[1].Subtitle = isBranch ? "快速核算指定客户运费，一键导出客户专属全国价目表" : "多快递横向实时比价，逐项拆解首重、续重与加收公式";
             _navItems[2].Title = isBranch ? "客户发货记录台账" : "内部单号台账";
-            _navItems[3].Title = isBranch ? "客户报价与系统设置" : "资费规则与系统设置";
+            _navItems[3].Title = "经营看板与决策";
+            _navItems[4].Title = isBranch ? "客户报价与系统设置" : "资费规则与系统设置";
 
             // 同步四大视图
             _reconcileView.ApplyRole(role);
@@ -583,6 +602,10 @@ namespace ExpressTools
             {
                 _ = _ledgerView.EnsureLoadedAsync();
             }
+            else if (targetPage == NavPage.Analytics)
+            {
+                _analyticsView.RefreshAll();
+            }
         }
 
         private async void MainForm_Load(object sender, EventArgs e)
@@ -599,6 +622,17 @@ namespace ExpressTools
 
             await RefreshOrderCountStatAsync();
             await LoadRateRuleAsync();
+
+            // 启动时后台静默自动压缩备份数据库（每天最多一次）
+            var dbFile = _db?.DatabaseFilePath;
+            if (Config.AutoBackupDbOnStartup && !string.IsNullOrEmpty(dbFile))
+            {
+                _ = Task.Run(() =>
+                {
+                    try { WorkspaceProfileManager.RunStartupAutoBackupIfNeeded(dbFile); }
+                    catch { /* 静默忽略启动自动备份异常 */ }
+                });
+            }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

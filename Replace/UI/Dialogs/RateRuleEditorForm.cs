@@ -24,6 +24,7 @@ namespace ExpressTools.UI.Dialogs
             public decimal FirstFee { get; set; }
             public decimal ExtraWeight { get; set; }
             public decimal ExtraFee { get; set; }
+            public string PlainText { get; set; } = string.Empty;
         }
 
         private sealed class AdditionalRow
@@ -32,7 +33,10 @@ namespace ExpressTools.UI.Dialogs
             public string EndWeightText { get; set; }
             public decimal Fee { get; set; }
             public bool IsPerKg { get; set; }
+            public string PlainText { get; set; } = string.Empty;
         }
+
+        private bool _isRefreshingPlainText;
 
         public sealed class RatePresetInfo
         {
@@ -284,6 +288,12 @@ namespace ExpressTools.UI.Dialogs
             AddQuickChip("电商5段", "ecom_5tier_zero");
             AddQuickChip("双加收", "dual_surcharge");
 
+            var btnFaq = new Button { Text = "？ 大白话说明", Width = 104, Height = 24, Margin = new Padding(10, 2, 0, 0) };
+            UiTheme.StylePillButton(btnFaq, true);
+            btnFaq.Height = 24;
+            btnFaq.Click += (_, _) => MessageBox.Show(ExpressTool.PlainChineseFaqText, "资费计费规则大白话说明", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            presetTop.Controls.Add(btnFaq);
+
             _lblPresetDesc = new Label
             {
                 Dock = DockStyle.Fill,
@@ -345,15 +355,26 @@ namespace ExpressTools.UI.Dialogs
                 return b;
             }
 
-            intervalHeader.Controls.Add(MakeToolBtn("＋ 新增段", 86, () =>
+            intervalHeader.Controls.Add(MakeToolBtn("＋ 一口价段", 86, () =>
             {
-                _intervalRows.Add(new IntervalRow { MaxWeight = 0, FirstWeight = 1, FirstFee = 5, ExtraWeight = 1, ExtraFee = 2 });
+                decimal nextMax = _intervalRows.Count == 0 ? 1m : (_intervalRows.Where(r => r.MaxWeight > 0).Select(r => r.MaxWeight).DefaultIfEmpty(1m).Max() + 1m);
+                _intervalRows.Add(new IntervalRow { MaxWeight = nextMax, FirstWeight = nextMax, FirstFee = 2.5m, ExtraWeight = 0m, ExtraFee = 0m });
                 RecalculatePreview();
             }, success: true));
-            intervalHeader.Controls.Add(MakeToolBtn("复制选中段", 88, CloneSelectedInterval));
-            intervalHeader.Controls.Add(MakeToolBtn("全段+0.5元", 82, () => AdjustAllIntervalFees(0.5m)));
-            intervalHeader.Controls.Add(MakeToolBtn("全段-0.5元", 82, () => AdjustAllIntervalFees(-0.5m)));
-            intervalHeader.Controls.Add(MakeToolBtn("删除选中", 76, () =>
+            intervalHeader.Controls.Add(MakeToolBtn("＋ 首续重段", 86, () =>
+            {
+                _intervalRows.Add(new IntervalRow { MaxWeight = 0, FirstWeight = 1, FirstFee = 4, ExtraWeight = 1, ExtraFee = 1.5m });
+                RecalculatePreview();
+            }, success: true));
+            intervalHeader.Controls.Add(MakeToolBtn("＋ 起步+全重", 90, () =>
+            {
+                _intervalRows.Add(new IntervalRow { MaxWeight = 0, FirstWeight = 0, FirstFee = 2.5m, ExtraWeight = 1, ExtraFee = 0.6m });
+                RecalculatePreview();
+            }));
+            intervalHeader.Controls.Add(MakeToolBtn("复制段", 64, CloneSelectedInterval));
+            intervalHeader.Controls.Add(MakeToolBtn("+0.5元", 62, () => AdjustAllIntervalFees(0.5m)));
+            intervalHeader.Controls.Add(MakeToolBtn("-0.5元", 62, () => AdjustAllIntervalFees(-0.5m)));
+            intervalHeader.Controls.Add(MakeToolBtn("删除", 54, () =>
             {
                 if (_gridIntervals.CurrentRow?.DataBoundItem is IntervalRow row)
                 {
@@ -372,14 +393,15 @@ namespace ExpressTools.UI.Dialogs
             UiTheme.StyleModernGrid(_gridIntervals, 28, fullRowSelect: false);
             _gridIntervals.ReadOnly = false;
             _gridIntervals.Columns.AddRange(
-                new DataGridViewTextBoxColumn { HeaderText = "重量上限(kg, 0=不限)", DataPropertyName = "MaxWeight", FillWeight = 100, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill },
-                new DataGridViewTextBoxColumn { HeaderText = "首重(kg, 0=全重算)", DataPropertyName = "FirstWeight", Width = 148 },
-                new DataGridViewTextBoxColumn { HeaderText = "首重/起步价(元)", DataPropertyName = "FirstFee", Width = 132 },
-                new DataGridViewTextBoxColumn { HeaderText = "续重步长(kg, 0=一口价)", DataPropertyName = "ExtraWeight", Width = 160 },
-                new DataGridViewTextBoxColumn { HeaderText = "续重单价(元)", DataPropertyName = "ExtraFee", Width = 122 }
+                new DataGridViewTextBoxColumn { HeaderText = "上限(kg, 0=不封顶)", DataPropertyName = "MaxWeight", Width = 122 },
+                new DataGridViewTextBoxColumn { HeaderText = "首重(kg, 0=全重)", DataPropertyName = "FirstWeight", Width = 114 },
+                new DataGridViewTextBoxColumn { HeaderText = "首/起步价(元)", DataPropertyName = "FirstFee", Width = 104 },
+                new DataGridViewTextBoxColumn { HeaderText = "步长(kg, 0=一口价)", DataPropertyName = "ExtraWeight", Width = 124 },
+                new DataGridViewTextBoxColumn { HeaderText = "续重单价(元)", DataPropertyName = "ExtraFee", Width = 98 },
+                new DataGridViewTextBoxColumn { HeaderText = "本段大白话解读（自动生成）", DataPropertyName = "PlainText", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, DefaultCellStyle = { BackColor = Color.FromArgb(248, 250, 252), ForeColor = UiTheme.Primary } }
             );
             _gridIntervals.DataSource = _intervalRows;
-            _gridIntervals.CellValueChanged += (_, _) => RecalculatePreview();
+            _gridIntervals.CellValueChanged += (_, _) => { if (!_isRefreshingPlainText) RecalculatePreview(); };
             _gridIntervals.DataError += (_, e) => { e.ThrowException = false; };
 
             intervalCard.Controls.Add(_gridIntervals);
@@ -429,13 +451,14 @@ namespace ExpressTools.UI.Dialogs
             UiTheme.StyleModernGrid(_gridAdditional, 28, fullRowSelect: false);
             _gridAdditional.ReadOnly = false;
             _gridAdditional.Columns.AddRange(
-                new DataGridViewTextBoxColumn { HeaderText = "起始重量(kg, 含)", DataPropertyName = "StartWeight", Width = 148 },
-                new DataGridViewTextBoxColumn { HeaderText = "结束重量(kg, 不含, 空=无上限)", DataPropertyName = "EndWeightText", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill },
-                new DataGridViewTextBoxColumn { HeaderText = "加收金额(元)", DataPropertyName = "Fee", Width = 132 },
-                new DataGridViewCheckBoxColumn { HeaderText = "按整公斤累加(否=按票)", DataPropertyName = "IsPerKg", Width = 166 }
+                new DataGridViewTextBoxColumn { HeaderText = "起始(kg, 含)", DataPropertyName = "StartWeight", Width = 104 },
+                new DataGridViewTextBoxColumn { HeaderText = "结束(kg, 不含, 空=无上限)", DataPropertyName = "EndWeightText", Width = 152 },
+                new DataGridViewTextBoxColumn { HeaderText = "加收金额(元)", DataPropertyName = "Fee", Width = 100 },
+                new DataGridViewCheckBoxColumn { HeaderText = "按整kg累加", DataPropertyName = "IsPerKg", Width = 90 },
+                new DataGridViewTextBoxColumn { HeaderText = "加收大白话解读（自动生成）", DataPropertyName = "PlainText", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, DefaultCellStyle = { BackColor = Color.FromArgb(248, 250, 252), ForeColor = Color.FromArgb(146, 64, 14) } }
             );
             _gridAdditional.DataSource = _additionalRows;
-            _gridAdditional.CellValueChanged += (_, _) => RecalculatePreview();
+            _gridAdditional.CellValueChanged += (_, _) => { if (!_isRefreshingPlainText) RecalculatePreview(); };
             _gridAdditional.DataError += (_, e) => { e.ThrowException = false; };
 
             addCard.Controls.Add(_gridAdditional);
@@ -811,6 +834,47 @@ namespace ExpressTools.UI.Dialogs
                 区间费用 = intervals
             };
 
+            // 同步更新两张表每一行的只读「大白话解读」列（加防重入标记）
+            _isRefreshingPlainText = true;
+            try
+            {
+                var orderedWithRow = _intervalRows
+                    .Select(r => (Row: r, Key: r.MaxWeight <= 0 ? 9999m : r.MaxWeight))
+                    .OrderBy(x => x.Key)
+                    .ToList();
+                decimal prevMax = 0m;
+                foreach (var (row, key) in orderedWithRow)
+                {
+                    var iv = new 区间费用
+                    {
+                        重量区间 = key,
+                        首重重量 = row.FirstWeight,
+                        首重费用 = row.FirstFee,
+                        续重重量 = row.ExtraWeight,
+                        续重费用 = row.ExtraFee
+                    };
+                    row.PlainText = ExpressTool.ExplainIntervalPlainChinese(prevMax, iv);
+                    prevMax = key;
+                }
+                foreach (var a in _additionalRows)
+                {
+                    var model = new 加收规则明细
+                    {
+                        起始重量 = a.StartWeight,
+                        结束重量 = string.IsNullOrWhiteSpace(a.EndWeightText) ? null : AppHelpers.ToDecimalSafe(a.EndWeightText),
+                        加收金额 = a.Fee,
+                        按公斤加收 = a.IsPerKg
+                    };
+                    a.PlainText = ExpressTool.ExplainAdditionalRulePlainChinese(model);
+                }
+                _gridIntervals?.Refresh();
+                _gridAdditional?.Refresh();
+            }
+            finally
+            {
+                _isRefreshingPlainText = false;
+            }
+
             // 实时刷新大白话解读
             if (_richPlainExplain != null)
             {
@@ -884,6 +948,21 @@ namespace ExpressTools.UI.Dialogs
             {
                 MessageBox.Show("生效日期不能晚于过期日期。", "校验提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
+            }
+
+            // 主动防呆提醒：发现常见易错/歧义配置时先给大白话提示确认
+            var warnings = ExpressTool.ValidateRuleWarnings(new Express { 区间费用 = intervals });
+            if (warnings.Count > 0)
+            {
+                var warnText = string.Join("\n• ", warnings);
+                var confirm = MessageBox.Show(
+                    $"检测到以下可能容易出错或有歧义的地方：\n\n• {warnText}\n\n是否仍要继续保存？\n（点「否」返回修改）",
+                    "规则防呆提醒",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2);
+                if (confirm != DialogResult.Yes)
+                    return;
             }
 
             var remark = string.IsNullOrWhiteSpace(_cmbRemark.Text) ? "资费规则表" : _cmbRemark.Text.Trim();
