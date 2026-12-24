@@ -30,27 +30,23 @@ jobs:
       - name: Run Tests
         run: dotnet test 快递对比工具.sln -c Release --no-build --verbosity normal
 
-      - name: Publish Single-File Portable (self-contained win-x64)
-        run: |
-          dotnet publish Replace\快递资费核算.csproj -c Release -r win-x64 --self-contained true `
-            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:DebugSymbols=false `
-            -o publish\single
-          Copy-Item publish\single\ExpressTools.exe ExpressTools-win-x64-single.exe -Force
-
-      - name: Publish Single-File Lite (framework-dependent win-x64)
+      - name: Publish Compact Single-File EXE (< 20 MB)
         run: |
           dotnet publish Replace\快递资费核算.csproj -c Release -r win-x64 --self-contained false `
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:DebugType=none -p:DebugSymbols=false `
-            -o publish\lite-single
-          Copy-Item publish\lite-single\ExpressTools.exe ExpressTools-win-x64-lite-single.exe -Force
+            -o publish\single
+          $exe = Get-Item publish\single\ExpressTools.exe
+          $mb = [math]::Round($exe.Length / 1MB, 2)
+          Write-Host "Published single-file size: $mb MB ($($exe.Length) bytes)"
+          if ($exe.Length -gt 20MB) {
+            throw "Single-file EXE exceeds 20 MB limit ($mb MB)"
+          }
+          Copy-Item $exe.FullName ExpressTools-win-x64-single.exe -Force
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            ExpressTools-win-x64-single.exe
-            ExpressTools-win-x64-lite-single.exe
+          files: ExpressTools-win-x64-single.exe
           generate_release_notes: true
