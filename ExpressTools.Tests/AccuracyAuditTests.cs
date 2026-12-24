@@ -755,5 +755,105 @@ namespace ExpressTools.Tests
             t.Join();
             Assert.Null(caught);
         }
+
+        [Fact]
+        public void PaginationControl_ResetsToFirstPage_WhenKeepCurrentPageIsFalse()
+        {
+            Exception caught = null;
+            var t = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    using var pager = new PaginationControl { PageSize = 10 };
+                    pager.SetPagingInfo(100, keepCurrentPage: false);
+                    Assert.Equal(1, pager.CurrentPage);
+                    pager.GoToPage(5);
+                    Assert.Equal(5, pager.CurrentPage);
+
+                    // 新筛选返回 50 条（仍 >= 5 页），keepCurrentPage=false 必须回到第 1 页！
+                    pager.SetPagingInfo(50, keepCurrentPage: false);
+                    Assert.Equal(1, pager.CurrentPage);
+                }
+                catch (Exception ex)
+                {
+                    caught = ex;
+                }
+            });
+            t.SetApartmentState(System.Threading.ApartmentState.STA);
+            t.Start();
+            t.Join();
+            Assert.Null(caught);
+        }
+
+        [Fact]
+        public void ExpressRateLoader_AllowsOverlappingPromoRule_And_FullWidthPunctuation()
+        {
+            // 中文全角标点容错
+            var intervals = ExpressRateLoader.ParseSimpleRate("【3，1，4.5，1，1.5；0，1，5.5，1，2】");
+            Assert.Equal(2, intervals.Count);
+            Assert.Equal(3m, intervals[0].重量区间);
+            Assert.Equal(4.5m, intervals[0].首重费用);
+
+            var adds = ExpressRateLoader.ParseSimpleAdditionalRules("【0，5，2，F；5，，1.5，T】");
+            Assert.Equal(2, adds.Count);
+            Assert.Equal(2m, adds[0].加收金额);
+            Assert.True(adds[1].按公斤加收);
+
+            // 长期基础价 + 短期特价叠加加载（两者起止日期不同，不能误判重复）
+            var tempDir = Path.Combine(Path.GetTempPath(), $"PromoAudit_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var filePath = Path.Combine(tempDir, "promo.xlsx");
+            try
+            {
+                using (var pkg = new ExcelPackage())
+                {
+                    var ws = pkg.Workbook.Worksheets.Add("报价");
+                    ws.Cells[1, 1].Value = "快递公司";
+                    ws.Cells[1, 7].Value = "资费区间";
+
+                    // 长期基础价（5元）
+                    ws.Cells[2, 1].Value = "申通";
+                    ws.Cells[2, 3].Value = "广东";
+                    ws.Cells[2, 5].Value = "2025-01-01";
+                    ws.Cells[2, 6].Value = "2025-12-31";
+                    ws.Cells[2, 7].Value = "[0,1,5,1,2]";
+
+                    // 双11短期活动价（3.5元）
+                    ws.Cells[3, 1].Value = "申通";
+                    ws.Cells[3, 3].Value = "广东";
+                    ws.Cells[3, 5].Value = "2025-11-01";
+                    ws.Cells[3, 6].Value = "2025-11-15";
+                    ws.Cells[3, 7].Value = "[0,1,3.5,1,1.5]";
+
+                    // 与长期基础价起止日期完全相同 -> 必须去重
+                    ws.Cells[4, 1].Value = "申通";
+                    ws.Cells[4, 3].Value = "广东";
+                    ws.Cells[4, 5].Value = "2025-01-01";
+                    ws.Cells[4, 6].Value = "2025-12-31";
+                    ws.Cells[4, 7].Value = "[0,1,9,1,9]";
+
+                    pkg.SaveAs(new FileInfo(filePath));
+                }
+
+                var loaded = ExpressRateLoader.LoadRatesFromExcel(filePath);
+                Assert.Equal(2, loaded.Count);
+                Assert.Equal(3.5m, ExpressTool.CalculateDetailed("申通", "广东", "", 1m, new DateTime(2025, 11, 11)).TotalFee);
+                Assert.Equal(5m, ExpressTool.CalculateDetailed("申通", "广东", "", 1m, new DateTime(2025, 5, 10)).TotalFee);
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        [Fact]
+        public void AppHelpers_ToDecimalSafe_ParsesCurrencyAndUnitStrings()
+        {
+            Assert.Equal(12.50m, ExpressTools.helper.AppHelpers.ToDecimalSafe("¥12.50"));
+            Assert.Equal(3.8m, ExpressTools.helper.AppHelpers.ToDecimalSafe("￥3.8元"));
+            Assert.Equal(2.5m, ExpressTools.helper.AppHelpers.ToDecimalSafe("2.5kg"));
+            Assert.Equal(1234.56m, ExpressTools.helper.AppHelpers.ToDecimalSafe("1,234.56元"));
+            Assert.Equal(0m, ExpressTools.helper.AppHelpers.ToDecimalSafe("无效文本"));
+        }
     }
 }

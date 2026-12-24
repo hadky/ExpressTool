@@ -56,7 +56,13 @@ namespace ExpressTools.ExcelFeeChecker
             guide.Cells[1, 1].Value = "列";
             guide.Cells[1, 2].Value = "列名";
             guide.Cells[1, 3].Value = "填写说明与示例";
-            guide.Cells[1, 1, 1, 3].Style.Font.Bold = true;
+            var guideHeader = guide.Cells[1, 1, 1, 3];
+            guideHeader.Style.Font.Bold = true;
+            guideHeader.Style.Font.Color.SetColor(System.Drawing.Color.White);
+            guideHeader.Style.Fill.PatternType = OfficeOpenXml.Style.ExcelFillStyle.Solid;
+            guideHeader.Style.Fill.BackgroundColor.SetColor(System.Drawing.Color.FromArgb(30, 41, 59));
+            guide.Row(1).Height = 24;
+            guide.View.FreezePanes(2, 1);
 
             var rows = new (string Col, string Name, string Desc)[]
             {
@@ -81,12 +87,8 @@ namespace ExpressTools.ExcelFeeChecker
 
             // 工作表 2：示例资费表
             var sample = package.Workbook.Worksheets.Add("示例资费表");
-            string[] headers = { "快递公司", "区域分组", "省份", "城市", "生效日期", "过期日期", "资费区间", "加收规则", "备注" };
-            for (int c = 0; c < headers.Length; c++)
-            {
-                sample.Cells[1, c + 1].Value = headers[c];
-                sample.Cells[1, c + 1].Style.Font.Bold = true;
-            }
+            WriteRateSheetHeader(sample);
+            sample.View.FreezePanes(2, 1);
 
             sample.Cells[2, 1].Value = "示例申通";
             sample.Cells[2, 2].Value = "华南";
@@ -279,8 +281,15 @@ namespace ExpressTools.ExcelFeeChecker
             for (int c = 0; c < headers.Length; c++)
             {
                 ws.Cells[1, c + 1].Value = headers[c];
-                ws.Cells[1, c + 1].Style.Font.Bold = true;
             }
+            var range = ws.Cells[1, 1, 1, headers.Length];
+            range.Style.Font.Bold = true;
+            range.Style.Font.Color.SetColor(System.Drawing.Color.White);
+            range.Style.Fill.PatternType = OfficeOpenXml.Style.ExcelFillStyle.Solid;
+            range.Style.Fill.BackgroundColor.SetColor(System.Drawing.Color.FromArgb(30, 41, 59));
+            range.Style.HorizontalAlignment = OfficeOpenXml.Style.ExcelHorizontalAlignment.Center;
+            range.Style.VerticalAlignment = OfficeOpenXml.Style.ExcelVerticalAlignment.Center;
+            ws.Row(1).Height = 24;
         }
 
         private static string MakeUniqueExcelSheetName(string rawName, HashSet<string> usedNames)
@@ -577,9 +586,11 @@ namespace ExpressTools.ExcelFeeChecker
                 dedupIndex[key] = ranges;
             }
 
+            // 仅当起止日期完全一致时判定为重复，允许“长期基础价 + 短期活动/旺季特价”叠加，
+            // 与 ExpressTool.SelectRule 的“窄有效期优先”逻辑保持一致！
             foreach (var (start, end) in ranges)
             {
-                if (effectiveDate <= end && expiryDate >= start)
+                if (start == effectiveDate && end == expiryDate)
                     return true;
             }
 
@@ -662,6 +673,10 @@ namespace ExpressTools.ExcelFeeChecker
                 var intervalStrs = simpleText
                     .Replace("\r", "")
                     .Replace("\n", "")
+                    .Replace("，", ",")
+                    .Replace("；", ";")
+                    .Replace("【", "[")
+                    .Replace("】", "]")
                     .Trim('[', ']')
                     .Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
 
@@ -713,6 +728,10 @@ namespace ExpressTools.ExcelFeeChecker
             try
             {
                 var ruleStrs = simpleText
+                    .Replace("，", ",")
+                    .Replace("；", ";")
+                    .Replace("【", "[")
+                    .Replace("】", "]")
                     .Replace("[", "")
                     .Replace("]", "")
                     .Split(AdditionalRuleSeparators, StringSplitOptions.RemoveEmptyEntries);

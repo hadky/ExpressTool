@@ -41,7 +41,17 @@ namespace ExpressTools.helper
             if (string.IsNullOrWhiteSpace(str))
                 return 0m;
 
-            var trimmed = str.Trim();
+            var trimmed = str.Trim()
+                .TrimStart('¥', '￥', '$')
+                .Replace(",", string.Empty)
+                .Replace("，", string.Empty)
+                .Trim();
+
+            if (trimmed.EndsWith("元", StringComparison.Ordinal))
+                trimmed = trimmed.Substring(0, trimmed.Length - 1).Trim();
+            else if (trimmed.EndsWith("kg", StringComparison.OrdinalIgnoreCase))
+                trimmed = trimmed.Substring(0, trimmed.Length - 2).Trim();
+
             if (decimal.TryParse(trimmed, NumberStyles.Any, CultureInfo.InvariantCulture, out var result))
                 return result;
 

@@ -142,7 +142,7 @@ namespace ExpressTools
                     _currentPage = 0;
                     _totalPages = 0;
                 }
-                else if (_currentPage <= 0 || (!keepCurrentPage && _currentPage > _totalPages))
+                else if (!keepCurrentPage || _currentPage <= 0)
                 {
                     _currentPage = 1;
                 }

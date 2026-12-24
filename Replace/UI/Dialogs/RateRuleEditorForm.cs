@@ -55,6 +55,14 @@ namespace ExpressTools.UI.Dialogs
         private TextBox _txtTestWeight;
         private Label _lblTestResult;
         private Label _lblMultiPreview;
+        private readonly ToolTip _toolTip = new();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                _toolTip.Dispose();
+            base.Dispose(disposing);
+        }
 
         /// <summary>
         /// 确认保存后生成的规则列表（新增模式下支持用 | 分隔多公司/多省批量生成）
@@ -127,8 +135,7 @@ namespace ExpressTools.UI.Dialogs
                 UiTheme.StylePillButton(btn, false);
                 btn.Height = 26;
                 btn.Click += (_, _) => ApplyPreset(key);
-                var tt = new ToolTip();
-                tt.SetToolTip(btn, tip);
+                _toolTip.SetToolTip(btn, tip);
                 presetFlow.Controls.Add(btn);
             }
 
